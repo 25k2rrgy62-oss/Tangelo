@@ -81,9 +81,8 @@ information, so look through it before you share it.
 
 ## Building
 
-In your own fork: **Actions → APK → Run workflow**, and pick the branch. A branch other than `main`
-puts the APK on the pre-release `tangelo-beta`. To build on a computer, see
-[docs/building.md](docs/building.md).
+Every change to `main` is built and put on the pre-release `tangelo-beta`. For another branch, use
+**Actions → APK → Run workflow**. To build on a computer, see [docs/building.md](docs/building.md).
 
 | Document | Contents |
 | --- | --- |

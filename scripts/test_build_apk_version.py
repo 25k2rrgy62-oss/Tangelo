@@ -26,6 +26,10 @@ class ApkVersion(unittest.TestCase):
         aapt = tools / "aapt2"
         aapt.write_text('#!/bin/sh\n[ "$1" = link ] || exit 0\nprintf "%s\\n" "$@" > args\nexit 42\n')
         aapt.chmod(0o755)
+        # scripts/stage-fork.py stood in for: the sources it makes are not read before link.
+        python = tools / "python3"
+        python.write_text('#!/bin/sh\nif [ "$2" = --id ]; then echo test.fork.panel; fi\n')
+        python.chmod(0o755)
         for name in ("dirname", "ls", "sort", "tail", "sed", "rm", "mkdir", "git"):
             (tools / name).symlink_to(shutil.which(name))
         self.env = dict(PATH=str(tools), HOME=str(self.root), ANDROID_HOME=str(self.root / "sdk"),
@@ -39,6 +43,7 @@ class ApkVersion(unittest.TestCase):
         args = (self.root / "args").read_text().splitlines()
         self.assertEqual(args[args.index("--version-name") + 1], name)
         self.assertEqual(args[args.index("--version-code") + 1], code)
+        self.assertEqual(args[args.index("--rename-manifest-package") + 1], "test.fork.panel")
 
     def test_source_archive(self):
         self.check_version("0.0-unknown", "1")
