@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The logs shortcut's icon: an arrow out of a tray, in the colours of the settings' (fork.json). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF12261C"
+        android:pathData="M0,12a12,12 0 1,0 24,0a12,12 0 1,0 -24,0z" />
+    <path
+        android:strokeColor="#FFFF8A2B"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M12,14.5V6.2M8.6,9.4L12,6L15.4,9.4M6.5,13.5V16.2A1.6,1.6 0 0 0 8.1,17.8H15.9A1.6,1.6 0 0 0 17.5,16.2V13.5" />
+</vector>

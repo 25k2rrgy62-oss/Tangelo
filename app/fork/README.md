@@ -7,7 +7,7 @@ version, and it installs beside iDroid without touching its data.
 | File | What it is |
 | --- | --- |
 | `fork.json` | the package name, the app's name, the repository its update check asks, the website its About page links to, the icon's background, the app's colours (dark in `values`, light in `values-notnight`) |
-| `res/` | put over `app/res`: the launcher icon |
+| `res/` | put over `app/res`: the launcher icon, the logs shortcut's |
 | `src/` | put over `app/src`: the boot animation |
 
 `scripts/stage-fork.py` makes the sources that `scripts/build-apk.sh` builds, in
