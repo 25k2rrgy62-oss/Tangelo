@@ -976,22 +976,8 @@ public class MainActivity extends Activity {
      * reveal Android's bar instead (three-button navigation, or gestures on some devices).
      */
     private boolean keepsNavigationBar() {
-        return keepsNavigationBar(this);
-    }
-
-    private static boolean keepsNavigationBar(android.content.Context c) {
-        return Build.VERSION.SDK_INT >= 30 && Device.current(c) == Device.PHONE
-                && c.getSharedPreferences("panel", MODE_PRIVATE).getBoolean(NAV_BAR, false);
-    }
-
-    /**
-     * Whether the panel can keep a whole edge from Android's Back: Android caps an edge at 200 dp,
-     * but not for a window that hides the navigation bar with transient bars by swipe
-     * (applyImmersiveMode). In split screen the bar is Android's.
-     */
-    static boolean excludesWholeEdges(android.content.Context c) {
-        return Device.current(c) == Device.PHONE && !keepsNavigationBar(c)
-                && !(c instanceof android.app.Activity && ((android.app.Activity) c).isInMultiWindowMode());
+        return Build.VERSION.SDK_INT >= 30 && Device.current(this) == Device.PHONE
+                && getSharedPreferences("panel", MODE_PRIVATE).getBoolean(NAV_BAR, false);
     }
 
     /** The panel in a container padded by the navigation bar or gesture room strips. */

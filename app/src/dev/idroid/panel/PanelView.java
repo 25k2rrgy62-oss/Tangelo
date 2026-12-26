@@ -705,12 +705,11 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     /**
-     * Excludes the left edge (its whole height on a phone whose navigation bar is hidden, else
-     * 200 dp, Android's per-edge cap: MainActivity.excludesWholeEdges) — and along the right edge
+     * Excludes 200 dp (Android's per-edge cap) along the left edge — and along the right edge
      * where the user turned right-edge-to-Home off — from Android system Back gestures while iOS is
      * showing, and clears exclusions while iOS is unavailable so Android Back still exits the task
      * during boot, sleep, or disconnect. Width scales up to Android's active system-gesture inset
-     * so high Back-sensitivity settings stay covered, and a 200 dp strip sits in the lower-middle thumb
+     * so high Back-sensitivity settings stay covered, and the strip sits in the lower-middle thumb
      * zone where horizontal swipes naturally land.
      */
     @android.annotation.TargetApi(29)
@@ -744,8 +743,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         int minW = (int) Math.ceil(GESTURE_EXCLUSION_WIDTH_DP * density);
         int leftW = Math.min(width / 2, Math.max(minW, sysLeft));
         int rightW = Math.min(width / 2, Math.max(minW, sysRight));
-        int exclH = MainActivity.excludesWholeEdges(getContext()) ? height
-                : Math.min(height, (int) (GESTURE_EXCLUSION_HEIGHT_DP * density));
+        int exclH = Math.min(height, (int) (GESTURE_EXCLUSION_HEIGHT_DP * density));
         if (leftW <= 0 || exclH <= 0) return;
         boolean excludeRight = MainActivity.rightEdgeForwardsToIos(getContext());
         if (!force && exclusionActive && width == exclusionWidth && height == exclusionHeight
