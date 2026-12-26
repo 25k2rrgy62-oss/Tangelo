@@ -35,7 +35,7 @@ make, test or support it, so please do not report its problems to them.
 | Change | Why | Measured on a Poco X6 Pro |
 | --- | --- | --- |
 | A compute shader that the GPU driver refuses is remembered | The Mali driver can crash while it compiles one. iDroid asks it again at each use, and each time it crashes again. | Not yet |
-| Shader compiling gives way to drawing | Both want the phone's few fast cores when an app opens. From iDroid pull request 1676, by way of [Xlipse](https://github.com/MavrikSB/Xlipse). | Not yet |
+| Shader compiling gives way to drawing | Both want the phone's few fast cores when an app opens. The idea is from iDroid pull request 1676. | Not yet |
 | An app of its own: name, icon, boot picture and package name (`app.tangelo.panel`) | It installs beside iDroid and does not touch its data. | |
 
 Rendering stays at 3x and up to 120 Hz: nothing is turned down or left out to gain speed.
