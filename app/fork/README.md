@@ -6,7 +6,7 @@ version, and it installs beside iDroid without touching its data.
 
 | File | What it is |
 | --- | --- |
-| `fork.json` | the package name, the app's name, the repository its update check asks, the website its About page links to, the icon's background |
+| `fork.json` | the package name, the app's name, the repository its update check asks, the website its About page links to, the icon's background, the app's colours (dark in `values`, light in `values-notnight`) |
 | `res/` | put over `app/res`: the launcher icon |
 | `src/` | put over `app/src`: the boot picture |
 
@@ -16,6 +16,7 @@ package `dev.idroid.panel` too, so that upstream's changes merge without conflic
 
 On a computer, `run-as` and `am` take the package name `app.tangelo.panel` and the class names
 as they are: `adb shell am start -n app.tangelo.panel/dev.idroid.panel.MainActivity`.
+The helper app inside iOS (`guest/share/`) still has iDroid's name and icon.
 The scripts under `scripts/` and `gpu/perf/` still name `dev.idroid.panel`.
 
 A build of `main`, or of another branch by hand (Actions, APK, Run workflow), puts the APK on the

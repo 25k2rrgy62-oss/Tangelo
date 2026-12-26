@@ -3,5 +3,17 @@
   "name": "Tangelo",
   "repo": "25k2rrgy62-oss/idroid",
   "site": "https://github.com/25k2rrgy62-oss/idroid#readme",
-  "icon_background": "#12261C"
+  "icon_background": "#12261C",
+  "colors": {
+    "values": {
+      "accent": "#FFFF8A2B",
+      "info": "#FFFF8A2B",
+      "warn": "#FFFFD60A"
+    },
+    "values-notnight": {
+      "accent": "#FFB84A00",
+      "info": "#FFB84A00",
+      "warn": "#FF7A6000"
+    }
+  }
 }

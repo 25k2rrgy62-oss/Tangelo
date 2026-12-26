@@ -71,6 +71,15 @@ def main():
     change(manifest, 1, r'(?<=android:label=")iDroid(?=")', name)
     change(out / "res/xml/shortcuts.xml", 1, rf'(?<=android:targetPackage="){ours}(?=")', app_id)
     change(out / "res/values/colors.xml", 1, r'(?<=name="ic_launcher_background">)#\w+', fork["icon_background"])
+    # The app's own colour in place of iDroid's green. "ok" stays green: it says that a thing is well.
+    for folder, colors in fork["colors"].items():
+        for color, value in colors.items():
+            change(out / f"res/{folder}/colors.xml", 1, rf'(?<=<color name="{color}">)#\w+', value)
+    accent = fork["colors"]["values"]["accent"]
+    shortcut = out / "res/drawable/ic_shortcut_settings.xml"
+    change(shortcut, 1, "#FF3DDC84", accent)
+    change(shortcut, 1, "#FF000000", fork["icon_background"])
+    change(out / f"{JAVA}MacControls.java", 2, "0xFF3DDC84", "0x" + accent[1:])
     strings(out / "res", name)
 
     for java, last in (("AirDropProvider", "airdrop"), ("IosFiles", "files"),

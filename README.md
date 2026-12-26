@@ -99,7 +99,10 @@ Tangelo is an independent project, not affiliated with or endorsed by iDroid, Xi
 Arm, Apple or Google. iOS and iPhone are trademarks of Apple Inc.; Android is a trademark of
 Google LLC. This repository contains no firmware and no code of Apple's.
 
-The name iDroid and its picture are the iDroid project's ([TRADEMARKS.md](TRADEMARKS.md)).
+The name iDroid and its picture are the iDroid project's ([TRADEMARKS.md](TRADEMARKS.md)). The
+picture is still in this repository and on the helper app inside iOS. Its Android robot is
+reproduced or modified from work created and shared by Google and used according to terms
+described in the [Creative Commons 3.0 Attribution License](https://creativecommons.org/licenses/by/3.0/).
 
 ## License
 
