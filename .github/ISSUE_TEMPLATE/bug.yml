@@ -9,8 +9,8 @@ body:
       value: |
         **Before you report**
 
-        - Most stuck first boots are answered already: read the [known issues](https://github.com/25k2rrgy62-oss/idroid/blob/main/KNOWN-ISSUES.md) first.
-        - Search [every issue, closed ones too](https://github.com/25k2rrgy62-oss/idroid/issues?q=is%3Aissue). For the same problem, add your logs to the issue that is there.
+        - Most stuck first boots are answered already: read the [known issues](https://github.com/25k2rrgy62-oss/Tangelo/blob/main/KNOWN-ISSUES.md) first.
+        - Search [every issue, closed ones too](https://github.com/25k2rrgy62-oss/Tangelo/issues?q=is%3Aissue). For the same problem, add your logs to the issue that is there.
         - Questions and ideas: open a blank issue instead.
         - Tangelo is not iDroid: please do not report its problems there.
 
@@ -19,7 +19,7 @@ body:
     attributes:
       label: Checks
       options:
-        - label: I use the [newest build](https://github.com/25k2rrgy62-oss/idroid/releases).
+        - label: I use the [newest build](https://github.com/25k2rrgy62-oss/Tangelo/releases).
           required: true
         - label: I read the known issues and searched the issues, closed ones too.
           required: true

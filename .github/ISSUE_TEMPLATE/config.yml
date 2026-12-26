@@ -2,5 +2,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Known issues and requirements
-    url: https://github.com/25k2rrgy62-oss/idroid/blob/main/KNOWN-ISSUES.md
+    url: https://github.com/25k2rrgy62-oss/Tangelo/blob/main/KNOWN-ISSUES.md
     about: "A stuck first boot, an unsupported GPU, a processor or kernel below the requirements: look here first."
