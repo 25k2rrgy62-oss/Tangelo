@@ -455,7 +455,10 @@ final class OrientationLockSync {
     private static int toRequestedOrientation(int mode) {
         switch (mode) {
             case OrientationLockSyncState.MODE_UNLOCKED_OVERRIDE:
-                return ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR;
+                // Android's lock holds the window whatever iOS says: with the sensor in charge the
+                // window turned under a user who had auto-rotate off, and iOS's Home Screen, which
+                // is portrait only, stayed as it was, with Android's navigation bar at its side.
+                return ActivityInfo.SCREEN_ORIENTATION_FULL_USER;
             case OrientationLockSyncState.MODE_LOCKED_PORTRAIT:
                 return ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
             case OrientationLockSyncState.MODE_LOCKED_CURRENT:
