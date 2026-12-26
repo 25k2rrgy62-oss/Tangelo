@@ -108,6 +108,19 @@ def main():
     for part in ("res", "src"):
         shutil.copytree(FORK / part, out / part, dirs_exist_ok=True)
 
+    # The fork's boot animation goes on for as long as iOS is not there; upstream's stops.
+    panel = out / f"{JAVA}PanelView.java"
+    change(panel, 1, re.escape("return Math.min(BootAnimation.INTRO, (now - splashStart) / 1000f);"),
+           "return (now - splashStart) / 1000f;")
+    change(panel, 1, r": it holds still at the end(?=\. Holds lock\.)", "")
+    change(panel, 1, re.escape(": splashFade != 0 || up || now - splashStart < (long) (BootAnimation.INTRO * 1000));"),
+           ": splashFade != 0 || up || !failed);\n"
+           "            pause = splashStart == 0 || splashFade != 0 || up ? 0 : BootAnimation.pause(splashTime(now));")
+    change(panel, 1, r"(?<=private void keepMoving\(\) \{\n        boolean moving;)", "\n        long pause;")
+    change(panel, 1, r"(?<=        if \(moving && !ticking\) \{\n            ticking = true;\n)"
+           + re.escape("            Choreographer.getInstance().postFrameCallback(tick);"),
+           "            Choreographer.getInstance().postFrameCallbackDelayed(tick, pause);")
+
     # A provider or a package name written anew upstream would be iDroid's in this app too.
     left = [f"{f}: {m[0]}" for f in (manifest, *sorted((out / "res").rglob("*.xml")), *sorted((out / "src").rglob("*.java")))
             for m in re.finditer(rf'"(content://)?{ours}(\.(airdrop|files|privilege|logs|watchsettings|shizuku))?"',
