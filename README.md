@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/25k2rrgy62-oss/idroid/releases">Download APK</a> ·
+  <a href="https://github.com/25k2rrgy62-oss/Tangelo/releases">Download APK</a> ·
   <a href="#what-is-different-from-idroid">What Is Different</a> ·
   <a href="KNOWN-ISSUES.md">Known Issues</a> ·
   <a href="https://github.com/tiann/iDroid">iDroid</a>
@@ -64,7 +64,7 @@ The setup guide in the app checks your phone.
 ## Getting started
 
 1. Download `Tangelo-beta.apk` from
-   [Releases](https://github.com/25k2rrgy62-oss/idroid/releases) and install it.
+   [Releases](https://github.com/25k2rrgy62-oss/Tangelo/releases) and install it.
 2. If iDroid is running, shut it down first.
 3. Open Tangelo and follow the setup guide: it checks the phone, lifts Android's limit on child
    processes, downloads the firmware and prepares it.
