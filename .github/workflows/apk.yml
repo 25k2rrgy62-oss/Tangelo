@@ -335,6 +335,10 @@ jobs:
       - name: APK
         id: apk
         run: |
+          # The version counts from iDroid's release (app/fork/fork.json, "upstream"). A fork has none
+          # of its tags; this one is the runner's alone: pushed, it would start a release.
+          git describe --tags --match 'v[0-9]*' >/dev/null 2>&1 ||
+            git tag $(python3 -c 'import json; u = json.load(open("app/fork/fork.json"))["upstream"]; print(u["tag"], u["commit"])')
           scripts/build-apk.sh | tee build/apk.log
           # Every part is in it: build-apk.sh only warns about a missing one.
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi

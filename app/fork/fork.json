@@ -3,6 +3,10 @@
   "name": "Tangelo",
   "repo": "25k2rrgy62-oss/idroid",
   "site": "https://github.com/25k2rrgy62-oss/idroid#readme",
+  "upstream": {
+    "tag": "v0.12.0",
+    "commit": "84de598348e94b9dc246fa59b4b42888b4da8d51"
+  },
   "icon_background": "#12261C",
   "colors": {
     "values": {
