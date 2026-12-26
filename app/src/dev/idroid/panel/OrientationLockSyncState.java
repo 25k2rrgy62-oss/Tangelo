@@ -7,7 +7,8 @@ package dev.idroid.panel;
  * Android's system auto-rotate setting and iOS's SpringBoard orientation lock.
  *
  * <p>Android's setting is pushed to iOS when it changes (and once per boot, when the Home
- * Screen is up); iOS's own lock (Control Center) only moves the app's window. A push waits
+ * Screen is up); iOS's own lock (Control Center) can hold the app's window, and lifting it
+ * does not turn a window that Android's lock holds. A push waits
  * for iOS to echo it: a report from before the command arrived is ignored for
  * {@link #PUSH_ECHO_WINDOW_MS}, and when that window ends without the echo, what iOS last
  * reported is taken ({@link #onEchoWindowExpired}); with no report at all, iOS's first one.
@@ -25,7 +26,7 @@ package dev.idroid.panel;
 final class OrientationLockSyncState {
     /** Android auto-rotate controls the activity (FULL_USER). */
     static final int MODE_FOLLOW_ANDROID = 0;
-    /** Android auto-rotate is off, but iOS unlocked rotation (FULL_SENSOR). */
+    /** Android auto-rotate is off and holds the window, though iOS unlocked rotation (FULL_USER). */
     static final int MODE_UNLOCKED_OVERRIDE = 1;
     /** Locked in portrait on iPhone (PORTRAIT). */
     static final int MODE_LOCKED_PORTRAIT = 2;
