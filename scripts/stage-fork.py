@@ -108,6 +108,41 @@ def main():
     for part in ("res", "src"):
         shutil.copytree(FORK / part, out / part, dirs_exist_ok=True)
 
+    # What the app calls itself to GitHub, and in the logs.
+    change(out / f"{JAVA}UpdateCheck.java", 2, '(?<="User-Agent", ")iDroid(?=/")', name)
+    change(settings, 1, r'(?<=s\.append\("- )iDroid(?=: "\))', name)
+    change(settings, 1, r'(?<=String agent = ")iDroid(?=/")', name)
+    change(out / f"{JAVA}UpdateCheck.java", 1, r'(?<=new Release\(version, ")iDroid(?= ")', name)
+    change(out / f"{JAVA}ExitReport.java", 1, r'(?<=return ")iDroid(?= ")', name)
+    change(out / f"{JAVA}FirmwareDownload.java", 1, "(?<=lacks members )iDroid(?= needs)", name)
+    # The logs, one press away: from the settings' first page and from a long press on the app's
+    # icon. Both open the page that has them (upstream's) and start collecting there.
+    shortcuts = out / "res/xml/shortcuts.xml"
+    change(shortcuts, 1, "</shortcuts>", f'''    <shortcut
+        android:shortcutId="logs"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_logs"
+        android:shortcutShortLabel="@string/settings_logs"
+        android:shortcutLongLabel="@string/settings_logs">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="{app_id}"
+            android:targetClass="{UPSTREAM_ID}.SettingsActivity">
+            <extra android:name="page" android:value="SUPPORT" />
+            <extra android:name="share_logs" android:value="true" />
+        </intent>
+    </shortcut>
+</shortcuts>''')
+    support = "getString(R.string.settings_cat_support), null, null, v -> go(Page.SUPPORT));\n"
+    change(settings, 1, re.escape(support), support
+           + "        ui.leadingRow(g, R.drawable.ic_ui_home_diagnostics, neutral,\n"
+           + "                getString(R.string.settings_logs), getString(R.string.settings_logs_detail), null,\n"
+           + "                v -> startActivity(new Intent(this, SettingsActivity.class)\n"
+           + '                        .putExtra(EXTRA_PAGE, Page.SUPPORT.name()).putExtra("share_logs", true)));\n')
+    change(settings, 1, r"(?<=        render\(\);\n)(?=        if \(focusSetting != null\) \{\n)",
+           '        if (saved == null && page == Page.SUPPORT && getIntent().hasExtra("share_logs")) shareLogs();\n')
+    change(out / f"{JAVA}LogShare.java", 2, "idroid-logs-", f"{slug}-logs-")
+
     # The fork's boot animation goes on for as long as iOS is not there; upstream's stops.
     panel = out / f"{JAVA}PanelView.java"
     change(panel, 1, re.escape("return Math.min(BootAnimation.INTRO, (now - splashStart) / 1000f);"),
