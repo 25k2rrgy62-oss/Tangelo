@@ -6,7 +6,7 @@ version, and it installs beside iDroid without touching its data.
 
 | File | What it is |
 | --- | --- |
-| `fork.json` | the package name, the app's name, the repository its update check asks, the icon's background |
+| `fork.json` | the package name, the app's name, the repository its update check asks, the website its About page links to, the icon's background |
 | `res/` | put over `app/res`: the launcher icon |
 | `src/` | put over `app/src`: the boot picture |
 
