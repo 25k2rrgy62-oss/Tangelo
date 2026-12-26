@@ -88,6 +88,9 @@ def main():
            f'"/{name}-" + (tag.equals(BETA_TAG) ? "beta" : tag.replace(\'/\', \'-\'))')
     settings = out / f"{JAVA}SettingsActivity.java"
     change(settings, 1, r'(?<=label\(head, ")iDroid(?=")', name)
+    site_shown = re.sub(r"^https://|#.*$", "", fork["site"])
+    change(settings, 1, r'(?<=SITE = ")https://idroid\.run(?=")', fork["site"])
+    change(settings, 1, r'(?<=about_site\), ")idroid\.run(?=")', site_shown)
     components = 'g = group(getString(R.string.licenses_components));\n'
     change(settings, 1, re.escape(components), components
            + '        row(g, "iDroid", "GPL-3.0-or-later",\n'
