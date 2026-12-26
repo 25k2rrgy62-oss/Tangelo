@@ -45,8 +45,13 @@ fi
 # The zip of the APK's entries; without it nothing can be added to base.apk.
 command -v zip >/dev/null || { echo "build-apk.sh: no zip: it packs the APK (install zip, or zip.exe on Windows)"; exit 1; }
 rm -rf "$O" && mkdir -p "$O/classes" "$O/hidden-classes" "$O/dex" "$O/gen"
-"$AAPT2" compile --dir app/res -o "$O/res.zip"
-"$AAPT2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest app/AndroidManifest.xml --java "$O/gen" \
+# This fork is an app of its own (app/fork/README.md): its sources are app/ with its name, icon
+# and package name put in. The Java package stays dev.idroid.panel.
+python3 scripts/stage-fork.py "$O/app"
+APP_ID="$(python3 scripts/stage-fork.py --id)"
+"$AAPT2" compile --dir "$O/app/res" -o "$O/res.zip"
+"$AAPT2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest "$O/app/AndroidManifest.xml" --java "$O/gen" \
+  --rename-manifest-package "$APP_ID" \
   --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" "$O/res.zip"
 if [ -d app/hidden-api ]; then
   javac --release 8 -Xlint:-options -cp "$JAR" -d "$O/hidden-classes" $(find app/hidden-api -name '*.java')
@@ -58,7 +63,7 @@ for rj in app/libs/runtime/*.jar; do
   [ -f "$rj" ] || continue
   JAVAC_CP="$JAVAC_CP:$rj"
 done
-javac --release 8 -Xlint:-options -cp "$JAVAC_CP" -d "$O/classes" $(find app/src "$O/gen" -name '*.java')
+javac --release 8 -Xlint:-options -cp "$JAVAC_CP" -d "$O/classes" $(find "$O/app/src" "$O/gen" -name '*.java')
 # d8 reads a file of its own arguments, which keeps the command line short: where the SDK's
 # wrapper is a batch file, the shell hands it to cmd.exe, which limits what a command line
 # may carry, and the app's classes are more than that.
@@ -296,7 +301,7 @@ fi
 # One signing key for every build, so a new build installs over the last one.
 KS=build/debug.keystore
 [ -f "$KS" ] || keytool -genkeypair -keystore "$KS" -storepass android -keypass android -alias debug -keyalg RSA \
-  -keysize 2048 -validity 10000 -dname "CN=iDroid debug" >/dev/null 2>&1
+  -keysize 2048 -validity 10000 -dname "CN=Tangelo debug" >/dev/null 2>&1
 "$APKSIGNER" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android --out "$O/idroid.apk" "$O/aligned.apk"
 ls -l "$O/idroid.apk"
-echo "build-apk.sh: version $VERSION_NAME ($VERSION_CODE)"
+echo "build-apk.sh: version $VERSION_NAME ($VERSION_CODE) of $APP_ID"
