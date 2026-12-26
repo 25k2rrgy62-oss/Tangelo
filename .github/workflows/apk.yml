@@ -424,12 +424,12 @@ jobs:
           gh workflow run site.yml --ref "${{ github.event.repository.default_branch }}" \
             || echo "::warning::could not start the Site workflow for $TAG"
 
-  # This fork's own release (app/fork/README.md): a build of a branch by hand, as the pre-release
-  # "tangelo-beta", which the app's check for beta builds reads as iDroid's reads "beta".
+  # This fork's own release (app/fork/README.md): a build of main, or of a branch by hand, as the
+  # pre-release "tangelo-beta", which the app's check for beta builds reads as iDroid's reads "beta".
   tangelo:
     if: >-
-      !cancelled() && needs.build.result == 'success' && github.event_name == 'workflow_dispatch'
-      && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'
+      !cancelled() && needs.build.result == 'success' && startsWith(github.ref, 'refs/heads/')
+      && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -488,10 +488,11 @@ jobs:
 
   # A build of main as the beta: the APK first, then the name that says its version, so the
   # app never offers a version whose APK is not there yet. Its notes, in English and Chinese
-  # as a release's (UpdateCheck.notes), list main's commits since the latest release.
+  # as a release's (UpdateCheck.notes), list main's commits since the latest release. iDroid's
+  # own repository only: a fork's build is not iDroid's (TRADEMARKS.md).
   beta:
     if: >-
-      !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/main'
+      !cancelled() && github.repository == 'tiann/iDroid' && needs.build.result == 'success' && github.ref == 'refs/heads/main'
       && needs.build.outputs.signed == 'true'
     needs: build
     runs-on: ubuntu-latest
