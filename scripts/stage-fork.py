@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Makes this fork's app sources from app/ and app/fork/ (app/fork/README.md).
+
+  scripts/stage-fork.py OUT    writes OUT/AndroidManifest.xml, OUT/res and OUT/src
+  scripts/stage-fork.py --id   prints the package name
+
+app/ stays as it is upstream. Each change below says how often it applies: a different count
+means that upstream changed the place, and the build stops rather than make an app that is
+half iDroid, or that asks for a provider's name iDroid already has.
+"""
+import json
+import re
+import shutil
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+APP, FORK = ROOT / "app", ROOT / "app/fork"
+UPSTREAM_ID, UPSTREAM_REPO = "dev.idroid.panel", "tiann/iDroid"
+JAVA = "src/dev/idroid/panel/"
+
+# Strings that go on saying iDroid: whose the name is, and those about the helper apps in iOS,
+# which are named so there (guest/).
+KEEP = {"about_trademark"}
+KEEP_IF = re.compile(r"iDroid (Assistant|Clip|icon)")
+
+
+def change(path, count, pattern, new):
+    text, n = re.subn(pattern, lambda _: new, path.read_text(encoding="utf-8"))
+    if n != count:
+        sys.exit(f"stage-fork.py: {path}: {pattern!r} is there {n} times, not {count}: "
+                 "upstream changed it, see to the fork's change (scripts/stage-fork.py)")
+    path.write_text(text, encoding="utf-8")
+
+
+def strings(res, name):
+    """The app's name in its texts, in every language."""
+    entry = re.compile(r'(<(string|plurals|string-array)\s[^>]*?name="([^"]+)"[^>]*>)(.*?)(</\2>)', re.S)
+    files = [f for f in sorted(res.glob("values*/*.xml")) if "iDroid" in f.read_text(encoding="utf-8")]
+    keep = set(KEEP)
+    for f in files:
+        if f.parent.name == "values":
+            keep |= {m[3] for m in entry.finditer(f.read_text(encoding="utf-8")) if KEEP_IF.search(m[4])}
+    for f in files:
+        f.write_text(entry.sub(lambda m: m[0] if m[3] in keep else m[1] + m[4].replace("iDroid", name) + m[5],
+                               f.read_text(encoding="utf-8")), encoding="utf-8")
+
+
+def main():
+    fork = json.loads((FORK / "fork.json").read_text(encoding="utf-8"))
+    app_id, name = fork["id"], fork["name"]
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    if sys.argv[1] == "--id":
+        print(app_id)
+        return
+    out = Path(sys.argv[1])
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    shutil.copy(APP / "AndroidManifest.xml", out)
+    for part in ("res", "src"):
+        shutil.copytree(APP / part, out / part)
+
+    # The manifest's own package stays upstream's, which is what ".MainActivity" and R go by;
+    # aapt2 writes the fork's over it (build-apk.sh). Full names are changed here.
+    ours = re.escape(UPSTREAM_ID)
+    manifest = out / "AndroidManifest.xml"
+    change(manifest, 6, rf'(?<=android:authorities="){ours}(?=\.)', app_id)
+    change(manifest, 2, rf'(?<=android:taskAffinity="){ours}(?=\.)', app_id)
+    change(manifest, 1, r'(?<=android:label=")iDroid(?=")', name)
+    change(out / "res/xml/shortcuts.xml", 1, rf'(?<=android:targetPackage="){ours}(?=")', app_id)
+    change(out / "res/values/colors.xml", 1, r'(?<=name="ic_launcher_background">)#\w+', fork["icon_background"])
+    strings(out / "res", name)
+
+    for java, last in (("AirDropProvider", "airdrop"), ("IosFiles", "files"),
+                       ("PrivilegeBinderProvider", "privilege"), ("LogProvider", "logs")):
+        change(out / f"{JAVA}{java}.java", 1, rf'(?<=AUTHORITY = "){ours}(?=\.{last}")', app_id)
+    change(out / f"{JAVA}MacDesktop.java", 1, rf'(?<=PACKAGE_ID = "){ours}(?=")', app_id)
+    # Updates, the source and the reports of bugs are the fork's own: an iDroid release is
+    # another app, and its bugs are not this one's.
+    change(out / f"{JAVA}UpdateSite.java", 1, rf'(?<=REPO = "){re.escape(UPSTREAM_REPO)}(?=")', fork["repo"])
+    settings = out / f"{JAVA}SettingsActivity.java"
+    change(settings, 1, r'(?<=label\(head, ")iDroid(?=")', name)
+    components = 'g = group(getString(R.string.licenses_components));\n'
+    change(settings, 1, re.escape(components), components
+           + '        row(g, "iDroid", "GPL-3.0-or-later",\n'
+           + f'                v -> UpdateCheck.open(this, "https://github.com/{UPSTREAM_REPO}"));\n')
+
+    for part in ("res", "src"):
+        shutil.copytree(FORK / part, out / part, dirs_exist_ok=True)
+
+    # A provider or a package name written anew upstream would be iDroid's in this app too.
+    left = [f"{f}: {m[0]}" for f in (manifest, *sorted((out / "res").rglob("*.xml")), *sorted((out / "src").rglob("*.java")))
+            for m in re.finditer(rf'"(content://)?{ours}(\.(airdrop|files|privilege|logs|watchsettings|shizuku))?"',
+                                 f.read_text(encoding="utf-8"))
+            if not (f == manifest and m[0] == f'"{UPSTREAM_ID}"')]
+    if left:
+        sys.exit("stage-fork.py: upstream's package name is left in:\n  " + "\n  ".join(left))
+
+
+main()
