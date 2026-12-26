@@ -651,6 +651,8 @@ class Host {
           }
           rp.client = client->id;
           rp.key = client->key;
+          rp.scalars_out = 1;
+          rp.out[0] = gpulink::kOpenOneWay;
           pass_fd = region_fd_;
           break;
         case gpulink::kAttach:
@@ -866,7 +868,9 @@ class Host {
         case gpulink::kEventExport:
         case gpulink::kEventImport:
         case gpulink::kMethod:
+        case gpulink::kMethodNoReply:
           if (!client) {
+            if (rq.op == gpulink::kMethodNoReply) continue;
             rp.result = kIOReturnNotOpen;
             break;
           }
@@ -875,6 +879,7 @@ class Host {
           if (rp.result != kIOReturnSuccess)
             VERBOSE("client %llu: op %u selector %#x -> %#x", (unsigned long long)client->id, rq.op,
                     rq.selector, rp.result);
+          if (rq.op == gpulink::kMethodNoReply) continue;
           break;
         default:
           rp.result = kIOReturnUnsupported;
@@ -2066,7 +2071,8 @@ class Host {
       if (peer_gone(fd)) return true;
       return c.closed.load();
     };
-    if (rq.op != gpulink::kMethod) return event_call(c, rq, rp, gone);
+    if (rq.op != gpulink::kMethod && rq.op != gpulink::kMethodNoReply)
+      return event_call(c, rq, rp, gone);
     switch (rq.selector) {
       case kRgfxAccelMethodFeatures:
         if (n_in != 0 || n_out != 3) return kIOReturnBadArgument;
@@ -3509,11 +3515,11 @@ class Host {
   }
 
   // Drop all of this client's asks. Returns with the lock released. The last holder's block
-  // is kept with the device's copy of its pixels (idle_loop releases it), or goes now where
-  // iOS is done with the surface.
+  // is kept with the device's copy of its pixels, and idle_loop releases it: at once where iOS
+  // is done with the surface. Its caller, whose later calls wait behind this one, waits for none.
   void surface_drop(Client& c, SurfaceBlock& b, std::unique_lock<std::mutex>& hold) {
     b.holds.erase(c.id);
-    const bool keep = b.holds.empty() && g_idle_surfaces && !b.unreferenced;
+    const bool keep = b.holds.empty() && g_idle_surfaces;
     if (!b.holds.empty() || keep) {
       RgfxBlockGrant unshare = {};
       unshare.header.type = RGFX_CMD_BLOCK_UNSHARE;
@@ -3526,7 +3532,8 @@ class Host {
         b.context = c.context;
         b.refused = false;
         idle_.keep(b.surface, b.length, now_ms());
-        ++idle_kept_;
+        if (b.unreferenced) idle_.gone(b.surface);
+        else ++idle_kept_;
         idle_changed_.notify_one();
       }
       hold.unlock();
@@ -3544,8 +3551,8 @@ class Host {
   }
 
   // Whether a block still names `surface`'s pages, the kernel having no reference to it left
-  // (surface_lock_ held). One nobody holds is released at once, and one still held as its last
-  // holder lets go, either way without a copy to pages nobody can read.
+  // (surface_lock_ held). One nobody holds is released at once, and one still held once its
+  // last holder lets go, either way without a copy to pages nobody can read.
   bool surface_unreferenced(uint32_t surface) {
     auto it = surfaces_.find(surface);
     if (it == surfaces_.end()) return false;
