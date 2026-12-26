@@ -424,6 +424,68 @@ jobs:
           gh workflow run site.yml --ref "${{ github.event.repository.default_branch }}" \
             || echo "::warning::could not start the Site workflow for $TAG"
 
+  # This fork's own release (app/fork/README.md): a build of a branch by hand, as the pre-release
+  # "tangelo-beta", which the app's check for beta builds reads as iDroid's reads "beta".
+  tangelo:
+    if: >-
+      !cancelled() && needs.build.result == 'success' && github.event_name == 'workflow_dispatch'
+      && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Tangelo-*   # the APK's, not ios's parts
+          path: out
+          merge-multiple: true
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SIGNED: ${{ needs.build.outputs.signed }}
+        run: |
+          set -euo pipefail
+          TAG=tangelo-beta
+          [ -n "$VERSION" ]
+          mkdir beta
+          mv out/*.apk beta/Tangelo-beta.apk
+          (cd beta && sha256sum Tangelo-beta.apk | tee Tangelo-beta.apk.sha256)
+          {
+            echo "Tangelo, an unofficial fork of [iDroid](https://github.com/tiann/iDroid) for the Poco X6 Pro, built from ${GITHUB_SHA:0:7}. **Not tested on a phone yet.**"
+            echo
+            echo "It installs beside iDroid as an app of its own, with an iOS of its own: have about 50 GB free, and shut iDroid down before starting it."
+            if [ "$SIGNED" != true ]; then
+              echo
+              echo "**This build is signed with a key made for it alone.** No later build installs over it: it would have to be uninstalled first, and its iOS data goes with it. Add the \`ANDROID_KEYSTORE\` secret before relying on it."
+            fi
+          } > notes.md
+          # The tag at this commit: moved where it is, made the first time. GitHub can refuse the
+          # job's token a tag on a commit whose workflows are not main's: at main then, the notes
+          # name the commit.
+          tag() {
+            if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+              gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$1" -F force=true >/dev/null
+            else
+              gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$1" >/dev/null
+            fi
+          }
+          tag "$GITHUB_SHA" || {
+            echo "::warning::$TAG could not be put on $GITHUB_SHA"
+            gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1 ||
+              tag "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
+          }
+          # The APK first, then the name that says its version.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" beta/* --clobber
+            gh release edit "$TAG" --prerelease --latest=false --title "Tangelo beta $VERSION" --notes-file notes.md
+          else
+            gh release create "$TAG" beta/* --verify-tag \
+              --prerelease --latest=false --title "Tangelo beta $VERSION" --notes-file notes.md
+          fi
+
   # A build of main as the beta: the APK first, then the name that says its version, so the
   # app never offers a version whose APK is not there yet. Its notes, in English and Chinese
   # as a release's (UpdateCheck.notes), list main's commits since the latest release.

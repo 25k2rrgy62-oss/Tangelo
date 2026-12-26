@@ -17,3 +17,6 @@ package `dev.idroid.panel` too, so that upstream's changes merge without conflic
 On a computer, `run-as` and `am` take the package name `app.tangelo.panel` and the class names
 as they are: `adb shell am start -n app.tangelo.panel/dev.idroid.panel.MainActivity`.
 The scripts under `scripts/` and `gpu/perf/` still name `dev.idroid.panel`.
+
+A build by hand (Actions, APK, Run workflow) of a branch other than `main` puts the APK on the
+pre-release `tangelo-beta`, which the app's settings offer where beta builds are turned on.

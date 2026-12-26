@@ -80,6 +80,12 @@ def main():
     # Updates, the source and the reports of bugs are the fork's own: an iDroid release is
     # another app, and its bugs are not this one's.
     change(out / f"{JAVA}UpdateSite.java", 1, rf'(?<=REPO = "){re.escape(UPSTREAM_REPO)}(?=")', fork["repo"])
+    # The names the workflow gives them (.github/workflows/apk.yml, "tangelo").
+    site = out / f"{JAVA}UpdateSite.java"
+    slug = name.lower()
+    change(site, 1, r'(?<=BETA_TAG = ")beta(?=")', f"{slug}-beta")
+    change(site, 1, r'"/iDroid-" \+ tag\.replace\(\'/\', \'-\'\)',
+           f'"/{name}-" + (tag.equals(BETA_TAG) ? "beta" : tag.replace(\'/\', \'-\'))')
     settings = out / f"{JAVA}SettingsActivity.java"
     change(settings, 1, r'(?<=label\(head, ")iDroid(?=")', name)
     components = 'g = group(getString(R.string.licenses_components));\n'
