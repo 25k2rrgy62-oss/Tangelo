@@ -1,0 +1,385 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 26 Dec 2026 17:18:51 +0000
+Subject: [PATCH] Runtime: cache permanent compute pipeline creation failures
+
+A kernel's variant whose vkCreateComputePipelines fails kept nothing, so
+each later prepare_dispatch and dispatch of it had the driver compile, and
+fail, again. Where the failure is a fault in the driver's compiler
+(driver_guard, answered as VK_ERROR_UNKNOWN), each of those is another
+fault on the thread that encodes the frame, and leaves what the compiler
+held behind. A Mali-G615 (MT6897, r44p1) logs such faults repeatedly
+(iDroid #5084).
+
+Keep a permanent refusal with the kernel's variants, as render's Main does
+for graphics pipelines, by the same rule: exhausted memory and a lost
+device are tried again. A kernel past the stage bound keeps none, as its
+helper may yet fill what the next make reads.
+
+Upstream-Status: Pending
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ crates/metal2vulkan-runtime/src/pipeline.rs   | 95 ++++++++++++++++---
+ crates/metal2vulkan-runtime/src/render.rs     |  7 +-
+ .../src/tests/kernel_variants.rs              | 61 +++++++++++-
+ .../metal2vulkan-runtime/src/tests/labels.rs  |  1 +
+ 4 files changed, 144 insertions(+), 20 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/pipeline.rs b/crates/metal2vulkan-runtime/src/pipeline.rs
+index 6714112110fda6beb4639ccf56f4b573e3890133..fb26c628204e91b4c1159c0afeb1697ce5f62b56 100644
+--- a/crates/metal2vulkan-runtime/src/pipeline.rs
++++ b/crates/metal2vulkan-runtime/src/pipeline.rs
+@@ -67,6 +67,7 @@ use crate::error::{Error, Gap, IndirectCommandsKind, KernelInputKind, Refusal};
+ use crate::hazard::Access;
+ use crate::kernel_map::{Aliases, Chroma, KernelKey, Memo};
+ use crate::reaper::{Free, Job};
++use crate::render::permanent_failure;
+ use crate::ring::CHUNK;
+ use crate::sampler::{canonical, constexpr_notes, hold_constexpr, release_constexpr};
+ use crate::stage::{Create, Heavy};
+@@ -476,6 +477,11 @@ pub(crate) fn need_budget() -> Budget {
+ thread_local! {
+     /// Whether the next [`need_budget`] on this thread is past its deadline already, for a test.
+     pub(crate) static EXPIRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++
++    /// What the driver's create of a kernel's `VkPipeline` fails with on this thread, for a test,
++    /// and how many it failed so.
++    pub(crate) static FAILING: std::cell::Cell<(Option<vk::Result>, u32)> =
++        const { std::cell::Cell::new((None, 0)) };
+ }
+ 
+ /// What the lowering of a kernel's variant gave at its state's make: its emulated-SIMD-group
+@@ -601,6 +607,9 @@ const LISTED_VARIANTS: usize = 56;
+ /// one is held it evicts none, so the kernel keeps 64 and those work not yet retired held at its
+ /// last make. A making holds the lock only to enter its variant as pending and to keep what it
+ /// made, so makes of different variants run at once and one variant is made once at a time.
++///
++/// A variant the driver refused ([`permanent_failure`]) is kept as refused, so its later
++/// dispatches answer the driver's error rather than have it compile, and fail, again.
+ #[derive(Default)]
+ struct Variants {
+     cells: [OnceLock<(Variant, Twins)>; VARIANT_CELLS],
+@@ -617,8 +626,14 @@ struct More {
+     made: Vec<Arc<Listed>>,
+     /// The variants a thread is making now.
+     pending: Vec<Making>,
++    /// The variants the driver refused, with the refusals, the oldest first: at most
++    /// [`LISTED_VARIANTS`].
++    refused: Vec<(Variant, Refused)>,
+ }
+ 
++/// The Vulkan call that refused a variant, and its result ([`permanent_failure`]).
++type Refused = (&'static str, vk::Result);
++
+ /// A variant a thread is making now, and the first-use waits that wait for it
+ /// ([`VariantMake::waits`]): how many, and when the earliest began.
+ struct Making {
+@@ -713,6 +728,21 @@ impl More {
+         (self.pending.iter()).position(|making| making.variant.key() == key)
+     }
+ 
++    /// The driver's refusal of the variant `key`, where it refused it.
++    fn refused(&self, (size, lengths, tiles): Key<'_>) -> Option<Error> {
++        (self.refused.iter())
++            .find(|(variant, _)| variant.is(size, lengths, tiles))
++            .map(|&(_, (call, result))| Error::Vulkan { call, result })
++    }
++
++    /// Keeps the driver's refusal of `variant`, the oldest one kept leaving a full list.
++    fn refuse(&mut self, variant: Variant, refusal: Refused) {
++        if self.refused.len() == LISTED_VARIANTS {
++            let _ = self.refused.remove(0);
++        }
++        self.refused.push((variant, refusal));
++    }
++
+     /// Where the list holds the variant `key`.
+     fn listed(&self, (size, lengths, tiles): Key<'_>) -> Option<usize> {
+         (self.made.iter()).position(|listed| listed.variant.is(size, lengths, tiles))
+@@ -823,9 +853,9 @@ fn give_back(core: &Core, pipeline: Twins) {
+ 
+ /// A variant entered as pending under [`Variants`]'s lock, for the thread that makes it, started
+ /// by `start` at `began`: the entry leaves when this ends, made or not, panicking included, what
+-/// it made is kept, and `hold` takes it where it is listed, the make is kept in the device's
+-/// counters ([`Counters::variant_makes`](crate::Counters::variant_makes)), and the waiting
+-/// dispatches wake.
++/// it made, or the driver's refusal of it, is kept, and `hold` takes what it made where it is
++/// listed, the make is kept in the device's counters
++/// ([`Counters::variant_makes`](crate::Counters::variant_makes)), and the waiting dispatches wake.
+ struct Pending<'a, H: FnMut(&Arc<Listed>)> {
+     variants: &'a Variants,
+     core: &'a Core,
+@@ -833,6 +863,7 @@ struct Pending<'a, H: FnMut(&Arc<Listed>)> {
+     start: VariantStart,
+     began: u64,
+     made: Option<(Variant, Twins)>,
++    refused: Option<(Variant, Refused)>,
+     hold: &'a mut H,
+ }
+ 
+@@ -847,6 +878,9 @@ impl<H: FnMut(&Arc<Listed>)> Drop for Pending<'_, H> {
+                 (self.hold)(listed);
+             }
+         }
++        if let Some((variant, refusal)) = self.refused.take() {
++            more.refuse(variant, refusal);
++        }
+         drop(more);
+         let ended = host_time();
+         let (waits, first_wait) = making.map_or((0, 0), |making| (making.waits, making.first_wait));
+@@ -2735,9 +2769,10 @@ impl ComputePipelineState {
+     /// Err: [`Error::Vulkan`] where the driver's create failed, which Metal would have answered
+     /// at the creation (Vulkan lets it fail for exhausted host or device memory, or with
+     /// `VK_ERROR_UNKNOWN` or `VK_ERROR_VALIDATION_FAILED`), counted in
+-    /// [`Metrics::failed_finishes`](crate::Metrics::failed_finishes): the pipeline is not kept,
+-    /// the first dispatch that needs it makes it again, and that dispatch answers the driver's
+-    /// error where that make fails too.
++    /// [`Metrics::failed_finishes`](crate::Metrics::failed_finishes). After a failure that may
++    /// pass (exhausted memory, a lost device) the first dispatch that needs the pipeline makes it
++    /// again, and answers the driver's error where that make fails too; any other is kept, and
++    /// each dispatch that needs the pipeline answers it with no make.
+     pub fn finish_pipeline(&self) -> Result<(), Error> {
+         let compiled = &self.inner.compiled;
+         compiled.finish()?;
+@@ -2789,7 +2824,8 @@ impl ComputePipelineState {
+     /// records nothing (a grid with no threads, a kernel that writes no memory), and it reports
+     /// no other error than a kernel's past the stage bound: every other is the dispatch's own.
+     /// What the dispatch checks of the encoder's bindings is not checked here. A make that failed
+-    /// is made again by the next call or dispatch that needs it.
++    /// is made again by the next call or dispatch that needs it, but for one the driver refused,
++    /// which the next dispatch that needs it answers.
+     ///
+     /// Counted as [`Metrics::made_ahead_variants`](crate::Metrics::made_ahead_variants).
+     ///
+@@ -3507,7 +3543,8 @@ impl Kernel {
+     /// it, a first-use wait at `site` ([`Compiled::first_use`]), so what is recorded never
+     /// depends on when a compile finishes. Where another thread is making it, the call waits for
+     /// that make, also a first-use wait counted in that make's [`VariantMake::waits`], and makes
+-    /// it itself where that one failed. One of the kernel's first [`VARIANT_CELLS`] variants is
++    /// it itself where that one failed. A variant the driver refused answers that refusal, with
++    /// no make and no wait counted. One of the kernel's first [`VARIANT_CELLS`] variants is
+     /// found with no lock and no hold; one past them `hold` takes for the dispatch's command
+     /// buffer, under the kernel's lock. With it the variant's words twin, made in the same make.
+     pub(crate) fn pipeline(
+@@ -3534,6 +3571,9 @@ impl Kernel {
+                 }
+                 return Ok(pipeline);
+             }
++            if let Some(error) = more.refused(key) {
++                return Err(error);
++            }
+             let Some(at) = more.pending(key) else {
+                 break;
+             };
+@@ -3568,7 +3608,7 @@ impl Kernel {
+ 
+     /// A make of `variant` ahead of its dispatches, started by `start`: none where it is made or a
+     /// thread is making it; else made on the calling thread, and its nanoseconds where it was
+-    /// made, or the make's error.
++    /// made, or the make's error, the driver's refusal of an earlier make included.
+     pub(crate) fn make_ahead(
+         &self,
+         core: &Core,
+@@ -3584,6 +3624,9 @@ impl Kernel {
+         if variants.made(&more, key).is_some() || more.pending(key).is_some() {
+             return Ok(None);
+         }
++        if let Some(error) = more.refused(key) {
++            return Err(error);
++        }
+         let began = host_time();
+         self.make_pending(core, more, variant, start, None, &mut |_: &Arc<Listed>| {})?;
+         Ok(Some(host_time().saturating_sub(began)))
+@@ -3592,7 +3635,9 @@ impl Kernel {
+     /// Makes `variant`, which `more`, the lock held, shows neither made nor pending, started by
+     /// `start`: entered as pending, with the first-use wait that began at `wait` where a dispatch
+     /// makes it, made with the lock released, kept, held by `hold` where it is listed, and kept in
+-    /// the device's counters ([`Counters::variant_makes`](crate::Counters::variant_makes)).
++    /// the device's counters ([`Counters::variant_makes`](crate::Counters::variant_makes)). The
++    /// driver's refusal is kept too, but for a kernel past the stage bound, whose helper may yet
++    /// fill what its next make reads (`crate::stage`).
+     fn make_pending(
+         &self,
+         core: &Core,
+@@ -3615,6 +3660,7 @@ impl Kernel {
+             start,
+             began: host_time(),
+             made: None,
++            refused: None,
+             hold,
+         };
+         let (size, lengths, tiles) = variant.key();
+@@ -3623,13 +3669,26 @@ impl Kernel {
+             lengths: *lengths,
+             tiles,
+         };
+-        let plain = self.make(core, &made, false)?;
++        let twins = self.make_twins(core, &made);
++        match &twins {
++            Ok(pipeline) => pending.made = Some((made, *pipeline)),
++            Err(error) if !self.is_heavy() => {
++                pending.refused = permanent_failure(error).map(|refusal| (made, refusal));
++            }
++            Err(_) => {}
++        }
++        twins
++    }
++
++    /// The `VkPipeline`s of `variant`.
++    fn make_twins(&self, core: &Core, variant: &Variant) -> Result<Twins, Error> {
++        let plain = self.make(core, variant, false)?;
+         // The words twin, in the same make: a dispatch that binds a texture buffer held as words
+         // makes no pipeline its plain twin would not.
+         let words = match self.interface.words {
+             Some(_) => {
+                 let began = host_time();
+-                match self.make(core, &made, true) {
++                match self.make(core, variant, true) {
+                     Ok(words) => {
+                         core.counters
+                             .word_pipeline(host_time().saturating_sub(began));
+@@ -3643,9 +3702,7 @@ impl Kernel {
+             }
+             None => vk::Pipeline::null(),
+         };
+-        let pipeline = Twins { plain, words };
+-        pending.made = Some((made, pipeline));
+-        Ok(pipeline)
++        Ok(Twins { plain, words })
+     }
+ 
+     /// Whether a dispatch runs the words twin, and why, `held` answering whether a texture slot holds a
+@@ -3720,6 +3777,14 @@ impl Kernel {
+ 
+     /// The `VkPipeline` of `variant`, its words twin's where `words`.
+     fn make(&self, core: &Core, variant: &Variant, words: bool) -> Result<vk::Pipeline, Error> {
++        #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
++        if let (Some(result), failed) = FAILING.get() {
++            FAILING.set((Some(result), failed + 1));
++            return Err(Error::Vulkan {
++                call: "vkCreateComputePipelines",
++                result,
++            });
++        }
+         let (ids, data) = self.specialization(variant, words);
+         let stage = self.create(&ids, &data);
+         let words = stage.specialize(self.code.words())?;
+diff --git a/crates/metal2vulkan-runtime/src/render.rs b/crates/metal2vulkan-runtime/src/render.rs
+index 2755daa7224e2b17183a01ff06dc3094e5fa8c95..f7f2710e88da4f03e73324c3954769e6151ec87a 100644
+--- a/crates/metal2vulkan-runtime/src/render.rs
++++ b/crates/metal2vulkan-runtime/src/render.rs
+@@ -1308,10 +1308,11 @@ impl Drop for Making<'_> {
+     }
+ }
+ 
+-/// Returns the `(call, result)` of a Vulkan creation refusal that should be cached on a [`Main`]
+-/// cell rather than retried on every draw. Transient errors (out of memory or a lost device) and
++/// Returns the `(call, result)` of a Vulkan creation refusal that should be cached, on a [`Main`]
++/// cell or among a kernel's variants (`crate::pipeline`), rather than retried on every draw or
++/// dispatch. Transient errors (out of memory or a lost device) and
+ /// non-Vulkan errors return `None`.
+-fn permanent_failure(error: &Error) -> Option<(&'static str, vk::Result)> {
++pub(crate) fn permanent_failure(error: &Error) -> Option<(&'static str, vk::Result)> {
+     match *error {
+         Error::Vulkan { call, result }
+             if !matches!(
+diff --git a/crates/metal2vulkan-runtime/src/tests/kernel_variants.rs b/crates/metal2vulkan-runtime/src/tests/kernel_variants.rs
+index 931cd134340b499a7b9baca8d047754a245ed489..e41a6177678c9b41d9f777adad04727f4716ac71 100644
+--- a/crates/metal2vulkan-runtime/src/tests/kernel_variants.rs
++++ b/crates/metal2vulkan-runtime/src/tests/kernel_variants.rs
+@@ -9,10 +9,14 @@
+ //! - a loop of dispatches and retirements keeps the live variants flat between iterations 100
+ //!   and 200, and none is live once the device is gone;
+ //! - a variant evicted and dispatched again is made again, through the device's pipeline cache,
+-//!   on an instance without the validation layer, and both makes' times are printed.
++//!   on an instance without the validation layer, and both makes' times are printed;
++//! - a variant whose create the driver refuses is asked of the driver once, however often it is
++//!   prepared and dispatched, and its kernel's other variants run; one that failed for want of
++//!   memory is made by the next dispatch.
+ 
+ #[cfg(any(m2v_gpu, m2v_cpu_icd))]
+ mod on_device {
++    use crate::pipeline::FAILING;
+     use crate::tests::command::on_device::{each_device, finished, on_each_device, within, Arena};
+     use crate::tests::compute::on_device::{step_with_length, words, WORDS};
+     use crate::tests::devices_of_the_cfgs_kind;
+@@ -20,8 +24,9 @@ mod on_device {
+     use crate::tests::validation::{bare, validation_tool};
+     use crate::{
+         Buffer, CommandBuffer, CommandQueue, ComputeCommandEncoder, ComputePipelineState, Counters,
+-        Device, Dispatch, DispatchType,
++        Device, Dispatch, DispatchType, Error,
+     };
++    use ash::vk;
+ 
+     /// The keys the walks take: 35 threadgroup sizes, one row wide, at threadgroup memory lengths
+     /// of 0 and 512 bytes.
+@@ -296,4 +301,56 @@ mod on_device {
+             );
+         });
+     }
++
++    /// A variant whose create the driver refuses (`VK_ERROR_UNKNOWN`, as a create that faulted in
++    /// the driver is answered) is asked of the driver once: a preparation of it and each dispatch
++    /// after answer the driver's error with no create. The kernel's other variants are made and
++    /// run. A create that failed for want of host memory keeps nothing: each try is a create, and
++    /// the first the driver takes makes the variant.
++    #[test]
++    fn every_device_asks_the_driver_once_for_a_variant_it_refuses() {
++        let test = Label::KernelVariantRefused;
++        each_device(test, |name, _, device| {
++            let state = step_with_length(&device);
++            let mut arena = Arena::new(&device);
++            let buffer = arena.buffer();
++            let queue = device.new_command_queue(4).expect("a queue");
++            let groups = Dispatch::Threadgroups([1, 1, 1]);
++            // A preparation and three dispatches of key `k` while the driver fails each create
++            // with `result`: each dispatch answers it; the creates the driver was asked for.
++            let creates = |k: usize, result: vk::Result| {
++                let (size, length) = key(k);
++                FAILING.set((Some(result), 0));
++                (state.prepare_dispatch(groups, size, &[(0, length)], [1, 1]))
++                    .unwrap_or_else(|error| panic!("{name}: key {k}: {error}"));
++                for _ in 0..3 {
++                    let command_buffer = queue.command_buffer().expect("a command buffer");
++                    let mut encoder = encoder(&command_buffer, &state, &buffer);
++                    (encoder.set_threadgroup_memory_length(length, 0)).expect("a length");
++                    let answer = encoder.dispatch_threadgroups([1, 1, 1], size);
++                    assert!(
++                        matches!(answer, Err(Error::Vulkan { result: met, .. }) if met == result),
++                        "{name}: key {k}: {answer:?}"
++                    );
++                    encoder.end_encoding();
++                }
++                assert!(!made(&state, k), "{name}: key {k}");
++                FAILING.replace((None, 0)).1
++            };
++            assert_eq!(
++                creates(3, vk::Result::ERROR_UNKNOWN),
++                1,
++                "{name}: the creates of a refused variant"
++            );
++            assert_eq!(
++                creates(4, vk::Result::ERROR_OUT_OF_HOST_MEMORY),
++                4,
++                "{name}: the creates of a variant that failed for want of memory"
++            );
++            walk(name, (&device, &queue), (&state, &buffer), [4, 5]);
++            assert!(made(&state, 4) && made(&state, 5), "{name}");
++            assert_eq!(words(&buffer), expected([4, 5]), "{name}");
++            println!("kernel_variant_refused: {name}: a refused variant is created once");
++        });
++    }
+ }
+diff --git a/crates/metal2vulkan-runtime/src/tests/labels.rs b/crates/metal2vulkan-runtime/src/tests/labels.rs
+index 77fce54c633f3e6fa82041d7ec20fc75bf3d02cc..d8ee6d192872d7c2c608804a92bda04811e71382 100644
+--- a/crates/metal2vulkan-runtime/src/tests/labels.rs
++++ b/crates/metal2vulkan-runtime/src/tests/labels.rs
+@@ -821,6 +821,7 @@ labels! {
+     KernelMapPastCap = "kernel_map_past_cap",
+     KernelMapShared = "kernel_map_shared",
+     KernelVariantLengths = "kernel_variant_lengths",
++    KernelVariantRefused = "kernel_variant_refused",
+     KernelVariantRemade = "kernel_variant_remade",
+     KernelVariantsHeld = "kernel_variants_held",
+     KernelVariantsKept = "kernel_variants_kept",
