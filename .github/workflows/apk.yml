@@ -356,13 +356,6 @@ jobs:
           fi
           git describe --tags --match 'v[0-9]*' >/dev/null 2>&1 ||
             git tag "$(fork 'upstream["tag"]')" "$(fork 'upstream["commit"]')"
-          # A test build comes twice: "-autotest" has the automatic test (app/fork/README.md) as well.
-          if [ -n "$BETA" ]; then
-            VERSION_NAME="$VERSION_NAME-autotest" scripts/build-apk.sh | tee build/apk-autotest.log
-            if grep '^build-apk.sh: no' build/apk-autotest.log; then exit 1; fi
-            mkdir -p out && cp build/apk/idroid.apk "out/Tangelo-$VERSION_NAME-autotest.apk"
-            (cd out && sha256sum "Tangelo-$VERSION_NAME-autotest.apk" | tee "Tangelo-$VERSION_NAME-autotest.apk.sha256")
-          fi
           scripts/build-apk.sh | tee build/apk.log
           # Every part is in it: build-apk.sh only warns about a missing one.
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi

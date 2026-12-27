@@ -47,7 +47,7 @@ command -v zip >/dev/null || { echo "build-apk.sh: no zip: it packs the APK (ins
 rm -rf "$O" && mkdir -p "$O/classes" "$O/hidden-classes" "$O/dex" "$O/gen"
 # This fork is an app of its own (app/fork/README.md): its sources are app/ with its name, icon
 # and package name put in. The Java package stays dev.idroid.panel.
-VERSION_NAME="$VERSION_NAME" python3 scripts/stage-fork.py "$O/app"
+python3 scripts/stage-fork.py "$O/app"
 APP_ID="$(python3 scripts/stage-fork.py --id)"
 "$AAPT2" compile --dir "$O/app/res" -o "$O/res.zip"
 "$AAPT2" link --debug-mode -o "$O/base.apk" -I "$JAR" --manifest "$O/app/AndroidManifest.xml" --java "$O/gen" \
