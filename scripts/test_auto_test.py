@@ -54,8 +54,8 @@ class AutoTest(unittest.TestCase):
             self.assertIn(f'"{word}"', app)
             self.assertIn(f'@"{word}"', guest)
 
-    def test_only_in_a_beta(self):
-        for version, there in (("2.0.0-beta.12", True), ("2.0.0", False), ("2.0.0-3-gabc1234", False)):
+    def test_only_in_its_build(self):
+        for version, there in (("2.0.0-beta.12-autotest", True), ("2.0.0-beta.12", False), ("2.0.0", False)):
             with self.subTest(version), tempfile.TemporaryDirectory() as d:
                 subprocess.run(["python3", str(ROOT / "scripts/stage-fork.py"), f"{d}/app"], check=True, timeout=60,
                                env={**os.environ, "VERSION_NAME": version})

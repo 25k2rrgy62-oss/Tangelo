@@ -31,8 +31,9 @@ class ForkVersion(unittest.TestCase):
     def test_order(self):
         # Each pair's first is the later one in both of the app's orders.
         later = [("2.0.0", "2.0.0-beta.9"), ("2.0.0-beta.10", "2.0.0-beta.9"), ("2.0.0-beta.1", "1.0.0"),
-                 ("2.0.0-beta.1", "1.0.0-19-g634b9221"), ("2.0.1-beta.1", "2.0.0"), ("2.0.0-3-gabc1234", "2.0.0-beta.9")]
-        same = [("2.0.0-beta.9", "2.0.0-beta.9"), ("2.0.0", "2.0")]
+                 ("2.0.0-beta.1", "1.0.0-19-g634b9221"), ("2.0.1-beta.1", "2.0.0"), ("2.0.0-3-gabc1234", "2.0.0-beta.9"),
+                 ("2.0.0", "2.0.0-beta.9-autotest"), ("2.0.0-beta.10-autotest", "2.0.0-beta.9")]
+        same = [("2.0.0-beta.9-autotest", "2.0.0-beta.9"), ("2.0.0-beta.9", "2.0.0-beta.9"), ("2.0.0", "2.0")]
         with tempfile.TemporaryDirectory() as directory:
             d = Path(directory)
             subprocess.run(["python3", str(ROOT / "scripts/stage-fork.py"), str(d / "app")], check=True, timeout=60)

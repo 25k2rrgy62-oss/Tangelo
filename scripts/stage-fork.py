@@ -9,7 +9,8 @@ app/ stays as it is upstream. Each change below says how often it applies: a dif
 means that upstream changed the place, and the build stops rather than make an app that is
 half iDroid, or that asks for a provider's name iDroid already has.
 
-The automatic test is only in a beta, which VERSION_NAME says ("2.0.0-beta.9").
+The automatic test is only in the build of a beta that VERSION_NAME names after it
+("2.0.0-beta.12-autotest").
 """
 import json
 import os
@@ -149,17 +150,17 @@ def main():
            """        return Long.compare(beta(a), beta(b));
     }
 
-    /** The N of "2.0.0-beta.N", and past them all for a version that is no beta. */
+    /** The N of "2.0.0-beta.N" and "2.0.0-beta.N-autotest", and past them all for no beta. */
     private static long beta(String version) {
         String mark = "-beta.";
         int at = version == null ? -1 : version.indexOf(mark);
-        String n = at < 0 ? "" : version.substring(at + mark.length());
+        String n = at < 0 ? "" : version.substring(at + mark.length()).replace("-autotest", "");
         return n.matches("[0-9]{1,18}") ? Long.parseLong(n) : Long.MAX_VALUE;
     }
 
     private static String release(String version) {
 """)
-    change(settings, 1, r"(?<=return UpdateCheck\.currentVersion\(this\));", '.replace("-beta.", " beta ");')
+    change(settings, 1, r"(?<=return UpdateCheck\.currentVersion\(this\));", '.replace("-beta.", " beta ").replace("-autotest", " (automatic test)");')
 
     # The heat log (app/fork/src), for as long as the panel is on the screen.
     main = out / f"{JAVA}MainActivity.java"
@@ -168,8 +169,8 @@ def main():
     change(out / f"{JAVA}LogShare.java", 1, r'(?<=LOGS = \{"ikernel\.log", "gpu-host\.log", )', "HeatLog.NAME, ")
 
     # The automatic test (app/fork/src): its row under Help, its start, the touch that stops it and
-    # its log. A release has none of it.
-    if "-beta." in os.environ.get("VERSION_NAME", ""):
+    # its log. No other build has any of it.
+    if os.environ.get("VERSION_NAME", "").endswith("-autotest"):
         change(settings, 1, r"(?<=getString\(R\.string\.logs_text_detail\), v -> previewLogs\(\)\);\n)",
                """        if (current == Device.PHONE)
             row(g, "Automatic test", "Opens apps and scrolls by itself, and measures it", v ->

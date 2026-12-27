@@ -9,7 +9,7 @@ version, and it installs beside iDroid without touching its data.
 | `fork.json` | the package name, the app's name, the repository its update check asks, its version, the number of the beta before it, the iDroid release a build counts from before the first one of its own, the icon's background, the app's colours (dark in `values`, light in `values-notnight`) |
 | `res/` | put over `app/res`: the launcher icon, the logs shortcut's |
 | `release-notes.md` | what the release of that version says |
-| `src/` | put over `app/src`: the boot animation, `heat.log`, how warm the phone is while iOS is on the screen, and, in betas only, the automatic test (Help, Automatic test), which uses iOS the same way every time to hold two builds against each other: `auto-test.log` |
+| `src/` | put over `app/src`: the boot animation, `heat.log`, how warm the phone is while iOS is on the screen, and, only in a beta's second APK, "-autotest", the automatic test (Help, Automatic test), which uses iOS the same way every time to hold two builds against each other: `auto-test.log` |
 
 `scripts/stage-fork.py` makes the sources that `scripts/build-apk.sh` builds, in
 `build/apk/app`, from `app/` and these files. `app/` itself stays as it is upstream, the Java
