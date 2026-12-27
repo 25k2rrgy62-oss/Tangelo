@@ -12,10 +12,8 @@ thread is. A frame that waits for a pipeline still has it made at once
 where a core is free. REIMS_VGPU_COMPILE_NICE=0 leaves them as they were,
 to compare.
 
-The idea is Baran Yilmaz's, in iDroid pull request 1676; the Xlipse fork
-carries it behind a switch and measured it on a Galaxy S24 (one run each of
-a fixed gesture script): 32.1 frames a second against 25.9, longest frame
-164 ms against 268 ms. Not measured on a Mali.
+The idea is Baran Yilmaz's, in iDroid pull request 1676. Not measured on a
+Mali.
 
 Upstream-Status: Pending
 Signed-off-by: Claude <noreply@anthropic.com>
