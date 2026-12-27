@@ -84,6 +84,16 @@ int main() {
   check(FramePace::most(1000000000ull / 30) == 0, "nor at 30 Hz, where the refresh asked for is all of them");
   check(FramePace::most(1000000000ull / 24) == 0, "nor on a slower screen");
   check(FramePace::most(0) == 0, "no period, no pace");
+  FramePace::deepest = 1;
+  check(FramePace::most(k120) == 1 && FramePace::most(k60) == 1, "one at most where that is asked, at 120 Hz too");
+  {
+    Stream s(k120);
+    for (int i = 0; i < 40; ++i) s.frame(k120 / 4, k120 / 8, 1);
+    check(s.pace.later() == 1, "and frames that keep coming late add no second");
+  }
+  FramePace::deepest = 0;
+  check(FramePace::most(k120) == 0, "or none");
+  FramePace::deepest = FramePace::kDeepest;
 
   {
     FramePace pace;
