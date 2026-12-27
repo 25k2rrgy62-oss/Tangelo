@@ -20,10 +20,8 @@ APP, FORK = ROOT / "app", ROOT / "app/fork"
 UPSTREAM_ID, UPSTREAM_REPO = "dev.idroid.panel", "tiann/iDroid"
 JAVA = "src/dev/idroid/panel/"
 
-# Strings that go on saying iDroid: whose the name is, and those about the helper apps in iOS,
-# which are named so there (guest/).
+# The string that goes on saying iDroid: whose the name is.
 KEEP = {"about_trademark"}
-KEEP_IF = re.compile(r"iDroid (Assistant|Clip|icon)")
 
 
 def change(path, count, pattern, new):
@@ -38,12 +36,8 @@ def strings(res, name):
     """The app's name in its texts, in every language."""
     entry = re.compile(r'(<(string|plurals|string-array)\s[^>]*?name="([^"]+)"[^>]*>)(.*?)(</\2>)', re.S)
     files = [f for f in sorted(res.glob("values*/*.xml")) if "iDroid" in f.read_text(encoding="utf-8")]
-    keep = set(KEEP)
     for f in files:
-        if f.parent.name == "values":
-            keep |= {m[3] for m in entry.finditer(f.read_text(encoding="utf-8")) if KEEP_IF.search(m[4])}
-    for f in files:
-        f.write_text(entry.sub(lambda m: m[0] if m[3] in keep else m[1] + m[4].replace("iDroid", name) + m[5],
+        f.write_text(entry.sub(lambda m: m[0] if m[3] in KEEP else m[1] + m[4].replace("iDroid", name) + m[5],
                                f.read_text(encoding="utf-8")), encoding="utf-8")
 
 
