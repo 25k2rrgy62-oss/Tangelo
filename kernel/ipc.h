@@ -234,6 +234,16 @@ bool port_is_receive(uint32_t name);
 int port_receive_waiters(int task, uint32_t name);
 // Threads blocked sending to a full port `name` in task's space (-1: not a live port name).
 int port_send_waiters(int task, uint32_t name);
+// A process that waits in a receive at a port for a reply, and the one that owes it: it holds the
+// send-once right (`taken`), or has the request, of message id `id`, unread in a port of its own.
+struct AwaitedReply {
+  int32_t waiter_pid, pid;
+  uint32_t id;
+  bool taken;
+  char waiter[17], comm[17];
+};
+// The replies waited for now, `cap` at most; how many. For the log of an iOS that hangs.
+int awaited_replies(AwaitedReply* out, int cap);
 
 // --- messages ----------------------------------------------------------------------
 // XNU osfmk/ipc/ipc_policy.h, IPC_KMSG_MAX_BODY_SPACE, with the

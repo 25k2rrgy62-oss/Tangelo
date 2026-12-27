@@ -4407,6 +4407,51 @@ int port_send_waiters(int task, uint32_t name) {
   return static_cast<int>(g->ports[e->port].send_waiters.load(std::memory_order_relaxed));
 }
 
+int awaited_replies(AwaitedReply* out, int cap) {
+  constexpr int kWaits = 64;
+  uint32_t waits[kWaits];
+  int nwaits = 0, n = 0;
+  IpcHold h;
+  auto awaited = [&](uint32_t id) {
+    for (int i = 0; i < nwaits; ++i)
+      if (waits[i] == id) return true;
+    return false;
+  };
+  auto owes = [&](uint32_t id, int32_t t, uint32_t msg, bool taken) {
+    if (n >= cap || t < 0 || t >= kMaxTasks || !g->tasks[t].used) return;
+    const Task &from = g->tasks[g->ports[id].recv_task], &to = g->tasks[t];
+    if (&from == &to) return;
+    AwaitedReply& a = out[n++];
+    a = {from.pid, to.pid, msg, taken, {}, {}};
+    memcpy(a.waiter, from.comm, sizeof a.waiter);
+    memcpy(a.comm, to.comm, sizeof a.comm);
+  };
+  // A reply port has no send right: a service's port, where a thread waits for work, has.
+  for (uint32_t id = 1; id < g->port_hi && nwaits < kWaits; ++id) {
+    const Port& p = g->ports[id];
+    if (p.used && p.alive && p.kind == Kind::kNormal && !p.srights && !p.count && p.recv_task >= 0 &&
+        p.recv_task < kMaxTasks && g->tasks[p.recv_task].used && p.waiters.load(std::memory_order_relaxed) > 0)
+      waits[nwaits++] = id;
+  }
+  if (!nwaits) return 0;
+  for (uint32_t id = 1; id < g->port_hi && n < cap; ++id) {
+    const Port& p = g->ports[id];
+    if (!p.used || !p.count) continue;
+    for (const Msg* m = p.head; m; m = m->next)
+      if (!m->has_io_notifier && m->reply.port && awaited(m->reply.port) &&
+          g->ports[m->reply.port].gen == m->reply.gen)
+        owes(m->reply.port, p.recv_task, m->id, false);
+  }
+  for (int t = 0; t < static_cast<int>(g->task_hi) && t < kMaxTasks && n < cap; ++t) {
+    if (!g->tasks[t].used) continue;
+    const Entry* e = names(t);
+    for (uint32_t i = 0; i < g->tasks[t].name_hi && i < kMaxNames && n < cap; ++i)
+      if (e[i].used && e[i].sonce && awaited(e[i].port) && g->ports[e[i].port].gen == e[i].port_gen)
+        owes(e[i].port, t, 0, true);
+  }
+  return n;
+}
+
 bool port_is_receive(uint32_t name) {
   IpcHold h;
   Entry* e = entry(name);

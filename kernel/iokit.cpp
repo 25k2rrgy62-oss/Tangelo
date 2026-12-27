@@ -3776,12 +3776,34 @@ bool is_indirect_touchpad(int node) {
   return !integrated || !integrated->b;
 }
 
-// Has this process and SpringBoard write what each of their threads waits in (kDumpSignal).
+// Names who owes whom a reply, and has this process, SpringBoard and those that keep them waiting,
+// through one another too, write what each of their threads waits in (kDumpSignal).
 void log_frozen() {
   int32_t pids[1024];
   const int n = std::min<int>(proc::host_pids(pids, 1024), 1024);
   logf("ikernel: nothing was drawn for the touches of %lld s: the threads of backboardd and SpringBoard follow",
        static_cast<long long>(FreezeWatch::kSilentMs / 1000));
+  ipc::AwaitedReply replies[32];
+  const int nreplies = ipc::awaited_replies(replies, 32);
+  for (int i = 0; i < nreplies; ++i) {
+    const auto& r = replies[i];
+    logf("ikernel: %s (pid %d) waits for a reply of %s (pid %d)%s, message id %#x", r.waiter, r.waiter_pid, r.comm, r.pid,
+         r.taken ? "" : ", which has not read the request", r.id);
+  }
+  int32_t late[4];
+  int nlate = 0;
+  for (bool more = true; more;) {
+    more = false;
+    for (int i = 0; i < nreplies && nlate < 4; ++i) {
+      const auto& r = replies[i];
+      bool kept = r.waiter_pid == proc::self_pid() || !strncmp(r.waiter, "SpringBoard", 11);
+      bool known = r.pid == 1 || r.pid == proc::self_pid() || !strncmp(r.comm, "SpringBoard", 11);
+      for (int k = 0; k < nlate; ++k) kept |= late[k] == r.waiter_pid, known |= late[k] == r.pid;
+      if (kept && !known) late[nlate++] = r.pid, more = true;
+    }
+  }
+  for (int i = 0; i < nlate; ++i)
+    if (const int32_t host = proc::host_pid_of(late[i]); host > 0) kill(host, kDumpSignal);
   for (int i = 0; i < n; ++i) {
     char path[32], name[24] = {};
     snprintf(path, sizeof path, "/proc/%d/comm", pids[i]);

@@ -124,6 +124,7 @@ Transfers& transfers() {
 bool g_sileo_enabled = true;  // the packages' IOKit services are published
 int32_t self_pid() { return 4242; }
 int host_pids(int32_t*, int) { return 0; }
+int32_t host_pid_of(int32_t) { return -1; }
 }  // namespace proc
 
 namespace commpage {
@@ -445,6 +446,7 @@ uint32_t io_object_port(uint64_t node) {
   return 0x4000 + node;
 }
 uint64_t kernel_send(uint32_t, uint32_t, const uint8_t*, uint32_t, uint64_t) { return 0; }
+int awaited_replies(AwaitedReply*, int) { return 0; }
 }  // namespace ipc
 
 }  // namespace idroid
