@@ -4025,6 +4025,59 @@ int main() {
         g_swap_wait_hook = nullptr;
         g_present_surface_hook = nullptr;
       }
+
+      // L: While the host's display shows the pictures, one swap may wait behind the one being
+      // shown. The next holds the compositor until there is room, for kSwapLimitMs at most.
+      {
+        static std::atomic<int> g_case_l_shows{0};
+        g_present_surface_hook = [](uint32_t surface, bool* copied) -> bool {
+          if (surface == 0) return false;
+          g_case_l_shows.fetch_add(1);
+          if (copied) *copied = true;
+          std::unique_lock<std::mutex> lock(g_swap_test_lock);
+          if (surface == g_swap_block_on_surface) {
+            g_swap_block_on_surface = 0;
+            g_swap_blocked = true;
+            g_swap_test_cv.notify_all();
+            g_swap_test_cv.wait(lock, [] { return g_swap_release; });
+          }
+          return true;
+        };
+        auto took_ms = [&](uint32_t swap_id) {
+          const auto t0 = std::chrono::steady_clock::now();
+          check_child("swap taken", sendFrame(swap_id, swap_id, 0x300a, swap_id) == 0);
+          return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        };
+        auto shown_all = [&](int shows) {
+          for (int i = 0; i < 400 && g_case_l_shows.load() < shows; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+          return g_case_l_shows.load() == shows;
+        };
+        arm_block(180);
+        took_ms(180);
+        check_child("the display is held on swap 180", wait_blocked());
+        check_child("one swap waits with no hold", took_ms(181) < 60);
+        const auto held = took_ms(182);
+        check_child("a second is held, for a time", held >= 95 && held < 1000);
+        std::thread room([&] {
+          std::this_thread::sleep_for(std::chrono::milliseconds(30));
+          unblock();
+        });
+        const auto let_go = took_ms(183);
+        room.join();
+        check_child("room lets the compositor go on", let_go >= 25 && let_go < 95);
+        check_child("no swap is left out", shown_all(4));
+        iokit::g_swap_limit = false;
+        arm_block(184);
+        took_ms(184);
+        check_child("the display is held on swap 184", wait_blocked());
+        took_ms(185);
+        check_child("--no-swap-limit holds none", took_ms(186) < 60);
+        iokit::g_swap_limit = true;
+        unblock();
+        check_child("the unlimited are shown too", shown_all(7));
+        g_present_surface_hook = nullptr;
+      }
       sendPower(1);  // restore shared g_panel_on state
       _exit(child_fail ? 1 : 0);
     }
