@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The automatic test's sums (app/fork/src, Seen.java), and what its two sides say to each other."""
 
+import os
 import re
 import shutil
 import subprocess
@@ -52,6 +53,15 @@ class AutoTest(unittest.TestCase):
         for word in ("missing",):
             self.assertIn(f'"{word}"', app)
             self.assertIn(f'@"{word}"', guest)
+
+    def test_only_in_a_beta(self):
+        for version, there in (("2.0.0-beta.12", True), ("2.0.0", False), ("2.0.0-3-gabc1234", False)):
+            with self.subTest(version), tempfile.TemporaryDirectory() as d:
+                subprocess.run(["python3", str(ROOT / "scripts/stage-fork.py"), f"{d}/app"], check=True, timeout=60,
+                               env={**os.environ, "VERSION_NAME": version})
+                java = Path(d) / "app/src/dev/idroid/panel"
+                self.assertEqual(there, (java / "AutoTest.java").exists())
+                self.assertEqual(there, any("AutoTest" in f.read_text(encoding="utf-8") for f in java.glob("*.java")))
 
 
 if __name__ == "__main__":

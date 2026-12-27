@@ -8,8 +8,11 @@
 app/ stays as it is upstream. Each change below says how often it applies: a different count
 means that upstream changed the place, and the build stops rather than make an app that is
 half iDroid, or that asks for a provider's name iDroid already has.
+
+The automatic test is only in a beta, which VERSION_NAME says ("2.0.0-beta.9").
 """
 import json
+import os
 import re
 import shutil
 import sys
@@ -161,24 +164,26 @@ def main():
     # The heat log (app/fork/src), for as long as the panel is on the screen.
     main = out / f"{JAVA}MainActivity.java"
     change(main, 1, r"(?<=        if \(Build\.VERSION\.SDK_INT >= 29\) registerThermalListener\(\);\n)", "        HeatLog.start(this);\n")
-    change(main, 1, r"(?<=        if \(Build\.VERSION\.SDK_INT >= 29\) unregisterThermalListener\(\);\n)", "        HeatLog.stop();\n        AutoTest.left();\n")
-    change(out / f"{JAVA}LogShare.java", 1, r'(?<=LOGS = \{"ikernel\.log", "gpu-host\.log", )', "HeatLog.NAME, AutoTest.NAME, ")
+    change(main, 1, r"(?<=        if \(Build\.VERSION\.SDK_INT >= 29\) unregisterThermalListener\(\);\n)", "        HeatLog.stop();\n")
+    change(out / f"{JAVA}LogShare.java", 1, r'(?<=LOGS = \{"ikernel\.log", "gpu-host\.log", )', "HeatLog.NAME, ")
 
-    # The automatic test (app/fork/src): its row under Help, its start, and the touch that stops it.
-    change(settings, 1, r"(?<=getString\(R\.string\.logs_text_detail\), v -> previewLogs\(\)\);\n)",
-           """        if (current == Device.PHONE)
+    # The automatic test (app/fork/src): its row under Help, its start, the touch that stops it and
+    # its log. A release has none of it.
+    if "-beta." in os.environ.get("VERSION_NAME", ""):
+        change(settings, 1, r"(?<=getString\(R\.string\.logs_text_detail\), v -> previewLogs\(\)\);\n)",
+               """        if (current == Device.PHONE)
             row(g, "Automatic test", "Opens apps and scrolls by itself, and measures it", v ->
                     startActivity(new android.content.Intent(this, MainActivity.class).setAction(AutoTest.ACTION)
                             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                                     | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
                                     | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)));
 """)
-    change(main, 1, r"(?<=    private void handleQuickActions\(android\.content\.Intent intent\) \{\n)",
-           "        if (AutoTest.ACTION.equals(intent.getAction())) AutoTest.offer(this, panel);\n")
-    change(main, 1, r"(?<=    public boolean dispatchTouchEvent\(android\.view\.MotionEvent e\) \{\n)",
-           "        if (AutoTest.touched(e)) return true;\n")
-    change(out / f"{JAVA}PanelView.java", 1, r"(?=    /\*\* iOS is on the panel, to take a back gesture\. \*/\n)",
-           """    /** Where iOS's screen is in this view. */
+        change(main, 1, r"(?<=    private void handleQuickActions\(android\.content\.Intent intent\) \{\n)",
+               "        if (AutoTest.ACTION.equals(intent.getAction())) AutoTest.offer(this, panel);\n")
+        change(main, 1, r"(?<=    public boolean dispatchTouchEvent\(android\.view\.MotionEvent e\) \{\n)",
+               "        if (AutoTest.touched(e)) return true;\n")
+        change(out / f"{JAVA}PanelView.java", 1, r"(?=    /\*\* iOS is on the panel, to take a back gesture\. \*/\n)",
+               """    /** Where iOS's screen is in this view. */
     RectF iosScreen() {
         synchronized (lock) {
             return new RectF(screen);
@@ -186,6 +191,11 @@ def main():
     }
 
 """)
+        change(main, 1, r"(?<=        HeatLog\.stop\(\);\n)", "        AutoTest.left();\n")
+        change(out / f"{JAVA}LogShare.java", 1, r"(?<=HeatLog\.NAME, )", "AutoTest.NAME, ")
+    else:
+        for java in ("AutoTest", "Seen"):
+            (out / f"{JAVA}{java}.java").unlink()
 
     # The fork's boot animation goes on for as long as iOS is not there; upstream's stops.
     panel = out / f"{JAVA}PanelView.java"
