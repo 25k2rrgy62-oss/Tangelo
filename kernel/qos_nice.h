@@ -37,6 +37,9 @@ enum : uint64_t {
 inline constexpr int kNiceRealtime = -6, kNiceHighPriority = -5, kNiceUserInteractive = -4;
 inline constexpr int kNiceUserInitiated = -2, kNiceDefault = 0, kNiceUtility = 2, kNiceBackground = 6;
 inline constexpr int kGuestNiceFloor = -7;
+// The main thread of an app and of SpringBoard, which touches, scrolling and every frame of
+// theirs go through: level with the GPU host's frame threads (gpu/host/gpu_perf.hpp).
+inline constexpr int kNiceUiMain = -8;
 inline constexpr int kMinRelpri = -15, kDarwinEinval = 22;
 // XNU osfmk/kern/sched.h user-thread priority bands (BASEPRI_DEFAULT = 31, MAXPRI_USER = 63).
 inline constexpr int32_t kMinPri = 0, kMaxPriThrottle = 4, kBasePriUtility = 20, kBasePriDefault = 31;
@@ -114,6 +117,14 @@ constexpr int effective_nice_delta(uint32_t st) {
   if (st & kStateRealtimeBit) return kNiceRealtime;
   const uint32_t qos = st & kStateQosMask;
   return qos ? nice_for_qos(qos) : nice_for_importance(unpack_importance(st));
+}
+// A thread's niceness. A main thread with an interface that iOS has moved to a lower class, or
+// to the background, has that one's.
+constexpr int nice_for_state(int base_nice, int min_nice, uint32_t st, bool ui_main) {
+  const int nice = target_nice(base_nice, min_nice, effective_nice_delta(st));
+  if (!ui_main || (st & kStateBackgroundBit) || (st & kStateQosMask) != kQosUserInteractive) return nice;
+  const int first = kNiceUiMain < min_nice ? min_nice : kNiceUiMain;
+  return first < nice ? first : nice;
 }
 constexpr uint32_t apply_policy_state(uint32_t st, PolicyAction act) {
   switch (act.op) {

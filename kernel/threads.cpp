@@ -40,14 +40,16 @@ int g_fail_worker_create_count = 0;
 namespace {
 int g_base_nice = 0, g_min_nice = 0;  // startup niceness and RLIMIT_NICE floor
 bool g_nice_usable = false;
+std::atomic<int32_t> g_ui_main{0};  // the main thread of a program with an interface (0: none)
 thread_local int32_t t_nice = INT32_MIN;  // fallback cache when running without ThreadHost
 thread_local uint32_t t_qos_state = 0;
 
 int32_t self_tid() { return static_cast<int32_t>(syscall(SYS_gettid)); }
 
-void apply_nice_tid(int32_t tid, int32_t* cached, int delta) {
+void apply_nice_tid(int32_t tid, int32_t* cached, uint32_t state) {
   if (!g_nice_usable) return;
-  const int target = qos_nice::target_nice(g_base_nice, g_min_nice, delta);
+  const int target = qos_nice::nice_for_state(g_base_nice, g_min_nice, state,
+                                              tid == g_ui_main.load(std::memory_order_relaxed));
   const int eff = target - g_base_nice;
   if (cached && __atomic_load_n(cached, __ATOMIC_RELAXED) == eff) return;
   const int saved = errno;
@@ -66,12 +68,12 @@ template <typename Fn>
 void update_thread_nice(ThreadHost* th, int32_t tid, Fn&& mutate) {
   if (!th) {
     t_qos_state = mutate(t_qos_state);
-    apply_nice_tid(tid, &t_nice, qos_nice::effective_nice_delta(t_qos_state));
+    apply_nice_tid(tid, &t_nice, t_qos_state);
     return;
   }
   while (__atomic_exchange_n(&th->nice_lock, 1, __ATOMIC_ACQUIRE) != 0) sched_yield();
   th->qos_policy_state = mutate(th->qos_policy_state);
-  apply_nice_tid(tid, &th->nice_delta, qos_nice::effective_nice_delta(th->qos_policy_state));
+  apply_nice_tid(tid, &th->nice_delta, th->qos_policy_state);
   __atomic_store_n(&th->nice_lock, 0, __ATOMIC_RELEASE);
 }
 
@@ -107,7 +109,10 @@ void qos_nice_reset_self(uint32_t initial_qos) {
   t_qos_state = qos_nice::pack_state(initial_qos, false, false);
   ThreadHost* th = self_thread();
   if (th) { th->qos_policy_state = t_qos_state; th->nice_delta = INT32_MIN; th->nice_lock = 0; }
-  apply_nice_tid(self_tid(), th ? &th->nice_delta : &t_nice, qos_nice::effective_nice_delta(t_qos_state));
+  // At an exec alone the class is given (proc.cpp), and it is the main thread's.
+  const int32_t tid = self_tid();
+  if (tid == getpid()) g_ui_main = initial_qos == qos_nice::kQosUserInteractive ? tid : 0;
+  apply_nice_tid(tid, th ? &th->nice_delta : &t_nice, t_qos_state);
 }
 
 void qos_nice_set_self(qos_nice::SetSelfAction act) {

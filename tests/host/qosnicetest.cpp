@@ -311,6 +311,19 @@ int main() {
                 qn::kNiceHighPriority,
         "decode_thread_policy/set_policy validate args, clamp user priority, clear QoS, and preserve RT/BG");
 
+  {
+    const uint32_t ui = qn::pack_state(qn::kQosUserInteractive, false, false);
+    const uint32_t ui_back = qn::pack_state(qn::kQosUserInteractive, false, true);
+    const uint32_t utility = qn::pack_state(qn::kQosUtility, false, false);
+    check(qn::nice_for_state(0, -20, ui, true) == qn::kNiceUiMain && qn::nice_for_state(0, -20, ui, false) == -4 &&
+              qn::nice_for_state(0, -20, ui_back, true) == qn::kNiceBackground &&
+              qn::nice_for_state(0, -20, utility, true) == qn::kNiceUtility &&
+              qn::nice_for_state(0, -20, qn::pack_state(0, false, false), true) == 0 &&
+              qn::nice_for_state(0, -3, ui, true) == -3 && qn::nice_for_state(0, 0, ui, true) == 0 &&
+              qn::nice_for_state(-10, -20, ui, true) == -10,
+          "a main thread with an interface goes level with the host's frame threads, while iOS has it interactive");
+  }
+
   printf("qosnicetest: %s\n", failures ? "FAIL" : "PASS");
   return failures ? 1 : 0;
 }
