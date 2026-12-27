@@ -89,6 +89,16 @@ def main():
     change(site, 1, r'(?<=BETA_TAG = ")beta(?=")', f"{slug}-beta")
     change(site, 1, r'"/iDroid-" \+ tag\.replace\(\'/\', \'-\'\)',
            f'"/{name}-" + (tag.equals(BETA_TAG) ? "beta" : tag.replace(\'/\', \'-\'))')
+    # GitHub answers 404 where there are beta builds and no release yet: nothing is newer, no error.
+    change(out / f"{JAVA}UpdateCheck.java", 1,
+           r'Release latest = fetch\("latest", false, current, chinese\);',
+           'Release latest;\n'
+           '            try {\n'
+           '                latest = fetch("latest", false, current, chinese);\n'
+           '            } catch (IOException e) {\n'
+           '                if ("HTTP 404".equals(e.getMessage())) return null;\n'
+           '                throw e;\n'
+           '            }')
     settings = out / f"{JAVA}SettingsActivity.java"
     change(settings, 1, r'(?<=label\(head, ")iDroid(?=")', name)
     site_shown = re.sub(r"^https://|#.*$", "", fork["site"])
