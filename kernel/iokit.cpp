@@ -11,6 +11,7 @@
 #include <sys/xattr.h>
 #include <ctime>
 #include <fcntl.h>
+#include <signal.h>
 #include <unistd.h>
 
 #include <algorithm>
