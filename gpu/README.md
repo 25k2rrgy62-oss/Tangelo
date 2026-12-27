@@ -220,12 +220,23 @@ vibrancy within the range of the 8-bit framebuffer. Core Animation applies
 the limit before blending the highlight over a pressed button. Clipping only
 at the final store can turn both the Back arrow and its background white.
 
+## Surfaces nobody draws with
+
+A surface whose last holder let go keeps the device's copy of its pixels for a while
+(`gpu/host/idle_surfaces.hpp`), as the kext's dormant blocks do. Asked for again, it needs no
+fill. Once iOS has no reference to it left (`kSurfacePoll`), it is released with no copy to
+pages nobody can read. The rest are released with the copy after 10 s, or past 256 MiB or 256
+surfaces, the oldest first. The `surfaces nobody holds:` log line, once a minute at most, counts
+each. To compare, pass `--no-idle-surfaces`: a surface is then released, and copied, with its
+last holder.
+
 ## Display timing
 
 Pass `HOST_FLAGS=--trace-frames` to a development boot to log each host display
 request, including timeouts and refused pictures. It is independent of `-v` and
-`--trace`: it adds no command-buffer scan. With the switch off there are no extra
-clock reads, trace allocations or log writes. Use short diagnostic windows and
+`--trace`: it adds no command-buffer scan. With the switch off only
+the swaps that took 66 ms or more are logged, at most four a second, and presents read no
+extra clock. Use short diagnostic windows and
 measure animation performance again with the switch off.
 
 Each `frame:` line names the request (`swap` or `present`), IOSurface ID, `swap_ns`
@@ -245,6 +256,20 @@ Its `result` is the request's own status: an individual present reports
 kIOReturnUnsupported (0xe00002c7), and a combined swap reports SwapResult::Panel (0x2,
 the host declined the picture); only a successful release reports 0x5. A clear has no
 copy wait, so its Notified stamp is 0.
+
+After the stamps, `gpu=` is how long the GPU was busy since the frame before, all processes'
+command buffers together, and `longest=` the start and end of its longest one, on the stamps'
+clock, and whose it was. Where a frame waits long between Posted and Notified, a longest that
+fills the wait says the GPU was slow; a short one, that the work reached it late (a pipeline
+still being made, a command buffer another waits for).
+
+A swap whose picture took 60 ms or more has a second line, `frame: seq=N stalled`, at most four
+a second: what this process's threads did from then until it was drawn, the six that ran or
+waited for a CPU the most, in ms, and all of its page faults that read memory back (from swap,
+or a file). None of them busy says that iOS had not given the work yet. `iOS's threads:` says the
+same of iOS's threads in the frame hint's session, each second, with the CPU each ran on last,
+and `the host's threads:` of this process's own there;
+and `the display: N pictures were on the glass` how long the screen took to show the pictures.
 
 The seven `ns` values use CLOCK_MONOTONIC, in this order:
 
@@ -853,8 +878,8 @@ watch event semaphores or the device cannot export a fence for that submission.
   `RGBA8Unorm` render target in a Shared heap fails with `Gap::HeapTexture`.
   The image accepts memory type mask `0x1`. The heap uses a type with mask
   `0x40`. The device also reports this mismatch on unpatched metal2vulkan.
-- In `gpu-host`: surface seeds and refills, dormant blocks and the copying form of the
-  surface block call are not offered.
+- In `gpu-host`: surface seeds and refills and the copying form of the surface block call are
+  not offered.
 - The library's own tests on the Adreno 840: 2850 of 2871 passed when the port was made
   (`gpu/tests/lib-tests.sh`).
 

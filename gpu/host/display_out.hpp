@@ -457,6 +457,12 @@ class DisplayOut {
       say_("the display: %u frames to the app in %.2f s (%u presents asked, %u released, %u dropped, %u waits "
           "for release, %zu held)",
           frames_, t - since_, presented_, released_, dropped_, waited_, held_.size());
+      if (!ages_.empty()) {
+        std::sort(ages_.begin(), ages_.end());
+        say_("the display: %zu pictures were on the glass %.1f ms after they were given at the median, %.1f at the "
+             "90th of 100", ages_.size(), ages_[ages_.size() / 2] / 1e6, ages_[(ages_.size() - 1) * 9 / 10] / 1e6);
+        ages_.clear();
+      }
       reset_counts_locked(t);
     }
   }
@@ -597,6 +603,7 @@ class DisplayOut {
               const uint64_t glass = timed ? (static_cast<uint64_t>(p.c) << 32 | p.b) : 0;
               const uint64_t age = sent && glass > sent && glass - sent <= UINT32_MAX ? glass - sent : 0;
               const uint64_t transit = ready_age && ready_age < age ? age - ready_age : 0;
+              if (age && ages_.size() < kAges) ages_.push_back(static_cast<uint32_t>(age));
               if (timed) shown_locked({swap, glass, p.d, budget, (age << 32) | transit});
               else shown_locked({swap, 0, 0});
             }
@@ -698,6 +705,8 @@ class DisplayOut {
   uint32_t ready_age_ = 0;
   uint32_t budget_seq_ = 0;
   uint64_t budget_ = 0;
+  static constexpr size_t kAges = 256;
+  std::vector<uint32_t> ages_;  // since the last count: from a picture's send to the glass, in ns
   bool tells_glass_times_ = false;  // the app says when a frame is on the glass ('IDPT')
   bool paces_frames_ = false;       // the app keeps a frame to the time sent ahead of it ('IDTM')
   bool retired_ = false;

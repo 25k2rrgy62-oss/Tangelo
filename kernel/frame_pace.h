@@ -14,11 +14,14 @@ class FramePace {
  public:
   static constexpr uint64_t kWayNs = 2 * (1000000000ull / 60);
   static constexpr uint32_t kDeepest = 7;
+  // The most refreshes a picture is kept (--frame-pace-depth). Each one evens out late frames and
+  // is that much more between a touch and what it does.
+  static inline uint32_t deepest = kDeepest;
 
   static uint32_t most(uint64_t period) {
     if (!period) return 0;
     const uint64_t whole = (kWayNs + period / 8) / period;
-    return whole < 2 ? 0 : static_cast<uint32_t>(std::min<uint64_t>(whole - 1, kDeepest));
+    return whole < 2 ? 0 : static_cast<uint32_t>(std::min<uint64_t>(whole - 1, deepest));
   }
 
   // Retain the target as it was at issue. Feedback can arrive several swaps
