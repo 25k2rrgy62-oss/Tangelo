@@ -335,10 +335,19 @@ jobs:
       - name: APK
         id: apk
         run: |
-          # The version counts from iDroid's release (app/fork/fork.json, "upstream"). A fork has none
-          # of its tags; this one is the runner's alone: pushed, it would start a release.
+          # The fork's version is app/fork/fork.json's. Its releases' tags have no "v", which
+          # build-apk.sh counts from: these are the runner's alone, for pushed they would start
+          # iDroid's release. A build of main is the version itself until that is released; any
+          # other counts from the last release ("1.0.0-3-gabc1234"), or from iDroid's before one.
+          fork() { python3 -c 'import json, sys; print(eval(sys.argv[1], json.load(open("app/fork/fork.json"))))' "$1"; }
+          FORK_VERSION=$(fork version)
+          [[ "$FORK_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          for tag in $(git tag -l '[0-9]*.[0-9]*.[0-9]*'); do git tag "v$tag" "$tag^{commit}"; done
+          if [ "$GITHUB_REF" = refs/heads/main ] && ! git rev-parse -q --verify "refs/tags/$FORK_VERSION" >/dev/null; then
+            git tag "v$FORK_VERSION"
+          fi
           git describe --tags --match 'v[0-9]*' >/dev/null 2>&1 ||
-            git tag $(python3 -c 'import json; u = json.load(open("app/fork/fork.json"))["upstream"]; print(u["tag"], u["commit"])')
+            git tag "$(fork 'upstream["tag"]')" "$(fork 'upstream["commit"]')"
           scripts/build-apk.sh | tee build/apk.log
           # Every part is in it: build-apk.sh only warns about a missing one.
           if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
@@ -428,7 +437,9 @@ jobs:
           gh workflow run site.yml --ref "${{ github.event.repository.default_branch }}" \
             || echo "::warning::could not start the Site workflow for $TAG"
 
-  # This fork's own release (app/fork/README.md): a build of main as the pre-release
+  # This fork's own releases (app/fork/README.md). A build of main is released where
+  # app/fork/fork.json names a version that is not out yet, with app/fork/release-notes.md. Of a
+  # version that is out, a push releases nothing, and a run by hand is the pre-release
   # "tangelo-beta", which the app's check for beta builds reads as iDroid's reads "beta". Another
   # branch's build, by hand, is a test and is not released.
   tangelo:
@@ -440,6 +451,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: app/fork
       - uses: actions/download-artifact@v8
         with:
           pattern: Tangelo-*   # the APK's, not ios's parts
@@ -453,13 +467,32 @@ jobs:
           SIGNED: ${{ needs.build.outputs.signed }}
         run: |
           set -euo pipefail
-          TAG=tangelo-beta
           [ -n "$VERSION" ]
+          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            if gh release view "$VERSION" >/dev/null 2>&1; then
+              echo "$VERSION is released already"; exit 0
+            fi
+            [ "$SIGNED" = true ] ||
+              { echo "::error::a release needs the project's key (secret ANDROID_KEYSTORE)"; exit 1; }
+            grep -qF "$VERSION" app/fork/release-notes.md ||
+              { echo "::error::app/fork/release-notes.md is not of $VERSION"; exit 1; }
+            mkdir release
+            mv out/*.apk "release/Tangelo-$VERSION.apk"
+            (cd release && sha256sum "Tangelo-$VERSION.apk" | tee "Tangelo-$VERSION.apk.sha256")
+            # The tag is made with it, and the release shows only once its files are there.
+            gh release create "$VERSION" release/* --target "$GITHUB_SHA" --latest \
+              --title "Tangelo $VERSION" --notes-file app/fork/release-notes.md
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
+            echo "$VERSION follows a release: nothing to release"; exit 0
+          fi
+          TAG=tangelo-beta
           mkdir beta
           mv out/*.apk beta/Tangelo-beta.apk
           (cd beta && sha256sum Tangelo-beta.apk | tee Tangelo-beta.apk.sha256)
           {
-            echo "Tangelo, an unofficial fork of [iDroid](https://github.com/tiann/iDroid) for the Poco X6 Pro, built from ${GITHUB_SHA:0:7}. **Not tested on a phone yet.**"
+            echo "Tangelo, an unofficial fork of [iDroid](https://github.com/tiann/iDroid) for the Poco X6 Pro, built from ${GITHUB_SHA:0:7}. Published without being tested on a phone."
             echo
             echo "It installs beside iDroid as an app of its own, with an iOS of its own: have about 50 GB free, and shut iDroid down before starting it."
             if [ "$SIGNED" != true ]; then

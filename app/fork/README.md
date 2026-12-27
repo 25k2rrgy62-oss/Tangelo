@@ -6,8 +6,9 @@ version, and it installs beside iDroid without touching its data.
 
 | File | What it is |
 | --- | --- |
-| `fork.json` | the package name, the app's name, the repository its update check asks, the website its About page links to, the iDroid release the version counts from (raise it when a newer one is merged), the icon's background, the app's colours (dark in `values`, light in `values-notnight`) |
+| `fork.json` | the package name, the app's name, the repository its update check asks, its version, the iDroid release a build counts from before the first one of its own, the icon's background, the app's colours (dark in `values`, light in `values-notnight`) |
 | `res/` | put over `app/res`: the launcher icon, the logs shortcut's |
+| `release-notes.md` | what the release of that version says |
 | `src/` | put over `app/src`: the boot animation |
 
 `scripts/stage-fork.py` makes the sources that `scripts/build-apk.sh` builds, in
@@ -19,6 +20,9 @@ as they are: `adb shell am start -n app.tangelo.panel/dev.idroid.panel.MainActiv
 The helper app inside iOS has its name and icon in `guest/share/` itself (`icon/`), which a Mac builds.
 The scripts under `scripts/` and `gpu/perf/` still name `dev.idroid.panel`.
 
-A build of `main` puts the APK on the pre-release `tangelo-beta`, which the app's settings offer
-where beta builds are turned on. One of another branch, by hand (Actions, APK, Run workflow), is
+To release, raise `version` in `fork.json`, write `release-notes.md` for it and push to `main`:
+the build is released under that number (its tag has no `v`: `v*` is iDroid's), and the app
+offers it. Other pushes to `main` are built and not released. A run of the APK workflow on `main`
+by hand, once the version is out, goes on the pre-release `tangelo-beta`, which the app's settings
+offer where beta builds are turned on. One of another branch, by hand (Actions, APK, Run workflow), is
 a test: its APK is with the run and nothing is released.

@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/25k2rrgy62-oss/Tangelo/releases">Download APK</a> ·
+  <a href="https://github.com/25k2rrgy62-oss/Tangelo/releases/latest">Download APK</a> ·
   <a href="#what-is-different-from-idroid">What Is Different</a> ·
   <a href="KNOWN-ISSUES.md">Known Issues</a> ·
   <a href="https://github.com/tiann/iDroid">iDroid</a>
@@ -26,8 +26,8 @@ Metal graphics are drawn by the phone's GPU through Vulkan.
 Nearly all of this code is the work of iDroid's authors. Tangelo is a separate project: they do not
 make, test or support it, so please do not report its problems to them.
 
-> **Work in progress.** Tangelo has not been tested on a phone yet, and no speed-up has been
-> measured on one. It contains no Apple software: the app downloads the firmware directly from
+> **Work in progress.** Tangelo is tested on one Poco X6 Pro. Scrolling is smoother than it was,
+> but not yet smooth everywhere: opening apps can still stutter. It contains no Apple software: the app downloads the firmware directly from
 > Apple's servers onto your phone.
 
 ## What is different from iDroid
@@ -36,6 +36,7 @@ make, test or support it, so please do not report its problems to them.
 | --- | --- | --- |
 | A compute shader that the GPU driver refuses is remembered | The Mali driver can crash while it compiles one. iDroid asks it again at each use, and each time it crashes again. | Not yet |
 | Shader compiling gives way to drawing | Both want the phone's few fast cores when an app opens. The idea is from iDroid pull request 1676. | Not yet |
+| A picture that iOS lets go of is kept for a while, not copied back at once | While scrolling and switching apps, iOS lets go of full-screen pictures all the time, and each was copied back to memory nobody read. | In the busiest minute of two test sessions, 491 copies (5.8 GB) before and 83 (0.3 GB) after. The sessions were not identical. |
 | An app of its own: name, icon, boot picture and package name (`app.tangelo.panel`) | It installs beside iDroid and does not touch its data. | |
 
 Rendering stays at 3x and up to 120 Hz: nothing is turned down or left out to gain speed.
@@ -63,8 +64,8 @@ The setup guide in the app checks your phone.
 
 ## Getting started
 
-1. Download `Tangelo-beta.apk` from
-   [Releases](https://github.com/25k2rrgy62-oss/Tangelo/releases) and install it.
+1. Download the APK from the
+   [latest release](https://github.com/25k2rrgy62-oss/Tangelo/releases/latest) and install it.
 2. If iDroid is running, shut it down first.
 3. Open Tangelo and follow the setup guide: it checks the phone, lifts Android's limit on child
    processes, downloads the firmware and prepares it.
@@ -81,8 +82,9 @@ information, so look through it before you share it.
 
 ## Building
 
-Every change to `main` is built and put on the pre-release `tangelo-beta`. For a test build of
-another branch, which is not released, use **Actions → APK → Run workflow**. To build on a computer, see [docs/building.md](docs/building.md).
+A new version number in `app/fork/fork.json` on `main` is built and released
+([app/fork/README.md](app/fork/README.md)). For a test build of a branch, which is not released, use
+**Actions → APK → Run workflow**. To build on a computer, see [docs/building.md](docs/building.md).
 
 | Document | Contents |
 | --- | --- |
