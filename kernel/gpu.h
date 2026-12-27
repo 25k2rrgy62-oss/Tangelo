@@ -57,6 +57,8 @@ int32_t open(uint32_t type);
 void close(uint32_t type);
 // Forgets this process's context (exec: the address space is gone).
 void reset();
+// iOS hangs: has the host write its calls in progress and its threads to its log.
+void tell_host_frozen();
 // Keep clientless sockets and the surface RAM descriptor stable across
 // the host fork. Acquire after the IOSurface local lock.
 void before_fork();

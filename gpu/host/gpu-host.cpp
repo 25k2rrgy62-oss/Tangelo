@@ -109,6 +109,7 @@
 #include "gpu_perf.hpp"
 #include "gpu_work.hpp"
 #include "idle_surfaces.hpp"
+#include "link_watch.hpp"
 #include "log_looks.hpp"
 #include "peer_watch.hpp"
 #include "surface_writes.hpp"
@@ -647,6 +648,7 @@ class Host {
     SwapTimes swaps;
     SlowFrames slow_frames, stall_lines;
     Client* client = nullptr;
+    LinkWatch::Conn watched(link_);
     auto peer = peers_.add(fd);
     std::vector<uint8_t> packet(sizeof(gpulink::Request) + gpulink::kStructMax);
     std::vector<uint8_t> struct_out;
@@ -696,7 +698,7 @@ class Host {
           rp.client = client->id;
           rp.key = client->key;
           rp.scalars_out = 1;
-          rp.out[0] = gpulink::kOpenOneWay | gpulink::kOpenShmRpc;
+          rp.out[0] = link_.sound() ? gpulink::kOpenOneWay | gpulink::kOpenShmRpc : 0;
           pass_fd = region_fd_;
           break;
         case gpulink::kAttach:
@@ -922,8 +924,10 @@ class Host {
             break;
           }
           rp.scalars_out = rq.scalars_out;
+          watched.begin(client->name, rq.op, rq.selector);
           rp.result = call(*client, fd, peer.get(), rq, packet.data() + sizeof rq, rp, struct_out,
                            &pass_fd, &close_pass_fd);
+          watched.end(rp.result);
           if (rp.result != kIOReturnSuccess)
             VERBOSE("client %llu: op %u selector %#x -> %#x", (unsigned long long)client->id, rq.op,
                     rq.selector, rp.result);
@@ -958,7 +962,11 @@ class Host {
           rp.struct_out_size = 0;
           const bool sent = send_packet(fd, rp, struct_out, rpc_fd);
           close(rpc_fd);
-          if (sent) serve_shm_rpc(*client, fd, peer.get(), rpc);
+          if (sent) {
+            watched.ring(rpc);
+            serve_shm_rpc(*client, fd, peer.get(), rpc, watched);
+            watched.ring(nullptr);
+          }
           gpulink::shm_rpc_close(rpc);
           if (peer) {
             std::lock_guard<std::mutex> hold(lock_);
@@ -1034,6 +1042,9 @@ class Host {
     if (all.size() > 6000) all = "... " + all.substr(all.size() - 6000);
     return all;
   }
+
+  // For an iOS that hangs: the calls in progress, and how the link has done.
+  void tell_link() { link_.tell(); }
 
   // SIGUSR1: where every client's rings stand, for a guest that waits and is not answered.
   void dump() {
@@ -4492,7 +4503,8 @@ class Host {
 
   // Serves ordered kMethod / kMethodNoReply calls from a client's shared-memory SPSC RPC ring.
   // The companion AF_UNIX socket stays open for peer-disconnect detection via PeerWatcher.
-  void serve_shm_rpc(Client& c, int fd, const PeerWatcher::Watch* peer, gpulink::ShmRpc* rpc) {
+  void serve_shm_rpc(Client& c, int fd, const PeerWatcher::Watch* peer, gpulink::ShmRpc* rpc,
+                     LinkWatch::Conn& watched) {
     auto peer_dead = [&] {
       if (rpc->closed.load(std::memory_order_acquire) || c.closed.load(std::memory_order_acquire))
         return true;
@@ -4539,12 +4551,12 @@ class Host {
 
       const uint32_t pos = cons & gpulink::kShmRpcRingMask;
       const uint32_t avail = prod - cons;
-      if (avail < sizeof(gpulink::ShmRpcRecordHead)) return;
+      if (avail < sizeof(gpulink::ShmRpcRecordHead)) return link_.broken(watched, "half a head", prod, cons);
       gpulink::ShmRpcRecordHead head{};
       memcpy(&head, rpc->req_ring + pos, sizeof head);
       if (head.record_len == 0) {
         const uint32_t pad = gpulink::kShmRpcRingBytes - pos;
-        if (avail < pad) return;
+        if (avail < pad) return link_.broken(watched, "half a gap", prod, cons);
         cons += pad;
         rpc->req_cons.store(cons, std::memory_order_seq_cst);
         if (rpc->client_space_waiting.load(std::memory_order_seq_cst) != 0)
@@ -4554,7 +4566,7 @@ class Host {
       if (head.record_len < sizeof(head) + sizeof(gpulink::Request) ||
           head.record_len > gpulink::kShmRpcRingBytes - pos || (head.record_len & 7u) != 0 ||
           avail < head.record_len)
-        return;
+        return link_.broken(watched, "a record of a wrong length", prod, cons);
 
       gpulink::Request rq{};
       memcpy(&rq, rpc->req_ring + pos + sizeof head, sizeof rq);
@@ -4562,7 +4574,7 @@ class Host {
           rq.scalars_out > gpulink::kScalars || rq.struct_in_size > gpulink::kStructMax ||
           sizeof(head) + sizeof(rq) + rq.struct_in_size > head.record_len ||
           (rq.op != gpulink::kMethod && rq.op != gpulink::kMethodNoReply))
-        return;
+        return link_.broken(watched, "a request that is none", prod, cons);
       if (rq.struct_in_size)
         memcpy(struct_in_buf.data(), rpc->req_ring + pos + sizeof head + sizeof rq, rq.struct_in_size);
 
@@ -4574,7 +4586,9 @@ class Host {
       gpulink::Reply rp{};
       struct_out.clear();
       rp.scalars_out = rq.scalars_out;
+      watched.begin(c.name, rq.op, rq.selector);
       rp.result = call(c, fd, peer, rq, struct_in_buf.data(), rp, struct_out);
+      watched.end(rp.result);
       if (rp.result != kIOReturnSuccess)
         VERBOSE("client %llu: op %u selector %#x -> %#x", (unsigned long long)c.id, rq.op, rq.selector,
                 rp.result);
@@ -4742,6 +4756,7 @@ class Host {
   int present_drawn_ms_ = kPresentDrawnMs;  // how long a present waits for its picture
   std::atomic<uint64_t> presents_not_drawn_{0};
   LogLooks looks_{say, threads::dump};
+  LinkWatch link_{say, threads::dump};
   FrameHint frame_hint_{say, g_guest_work_hint, g_gpu_work_hint, &looks_};
   GpuWork gpu_work_;  // the GPU's part of each frame, for the hint and the slow frames' lines
   enum class CopyState : uint8_t { kPending, kDrawn, kRefused };
@@ -5109,8 +5124,13 @@ int main(int argc, char** argv) {
   std::thread([dump_set] {
     for (int sig;;)
       if (sigwait(&dump_set, &sig) == 0) {
-        if (sig == SIGUSR2) threads::dump_all();
-        else host.dump();
+        // An iOS that hangs asks for SIGUSR2's (kernel/iokit.cpp, log_frozen). The rings last: a lock
+        // held for good would keep them from the log, and what was written before is there.
+        if (sig == SIGUSR2) {
+          host.tell_link();
+          threads::dump_all();
+        }
+        host.dump();
       }
   }).detach();
   say("listening on %s", path);

@@ -636,6 +636,43 @@ void give_connection(int fd, uint32_t generation, bool good) {
 
 enum class ShmUpgrade { kOk, kFallback, kBroken };
 
+// A call through the ring, for the log: one that waits long says so once, with where the ring
+// stands, as an app that hangs in it says nothing else (gpu/host/link_watch.hpp has the other end).
+class RingCall {
+ public:
+  RingCall(const gpulink::ShmRpc* rpc, uint32_t selector)
+      : rpc_(rpc), selector_(selector), since_(gpulink::shm_rpc_now_ns()) {}
+
+  // Whether to give the call up: asked again and again while it waits.
+  bool ending() {
+    if (!told_ && gpulink::shm_rpc_now_ns() - since_ > 2000000000ull) {
+      told_ = true;
+      say("waits");
+    }
+    return thread_ending();
+  }
+
+  // The call was not answered, or not sent.
+  void failed() const {
+    static std::atomic<int> said{0};
+    if (!thread_ending() && said.fetch_add(1, std::memory_order_relaxed) < 8) say("came back with nothing");
+  }
+
+ private:
+  void say(const char* what) const {
+    logf("ikernel: link watch: GPU call %#x through the ring %s after %llu ms: sent %u, read %u, asked %u, "
+         "answered %u, the host's thread %s%s; host pid %d",
+         selector_, what, (unsigned long long)((gpulink::shm_rpc_now_ns() - since_) / 1000000), rpc_->req_prod.load(),
+         rpc_->req_cons.load(), rpc_->req_seq.load(), rpc_->reply_seq.load(),
+         rpc_->host_sleeping.load() ? "asleep" : "awake", rpc_->closed.load() ? ", the ring closed" : "", getpid());
+  }
+
+  const gpulink::ShmRpc* rpc_;
+  const uint32_t selector_;
+  const uint64_t since_;
+  bool told_ = false;
+};
+
 // Upgrades a newly acquired ordered client connection to a shared-memory SPSC RPC ring.
 // Returns kFallback only when the host cleanly declined before leaving socket mode.
 ShmUpgrade attach_shm_rpc(int fd, gpulink::ShmRpc** out_rpc) {
@@ -858,8 +895,11 @@ bool drain_ordered(bool require_open) {
   rq.scalars_out = 3;
   gpulink::Reply rp{};
   std::vector<uint8_t> none;
-  const bool ok = rpc ? gpulink::shm_rpc_exchange(rpc, rq, nullptr, rp, none, nullptr, thread_ending, fd)
+  RingCall ring(rpc, rq.selector);
+  const auto ending = [&ring] { return ring.ending(); };
+  const bool ok = rpc ? gpulink::shm_rpc_exchange(rpc, rq, nullptr, rp, none, nullptr, ending, fd)
                       : exchange(fd, rq, nullptr, rp, none);
+  if (rpc && !ok) ring.failed();
   if (ok) g_ordered_dirty.store(false, std::memory_order_release);
   give_ordered(fd, rpc, generation, ok);
   return ok;
@@ -1101,18 +1141,22 @@ int32_t host_method(uint32_t selector, std::span<const uint64_t> in, const std::
     if (fd == -3) return 0;  // owning client ended; CONTEXT_CLOSE already reclaimed its pool blocks
     if (fd == -2) return kIOReturnNotOpen;
     if (fd < 0) return kIOReturnNotReady;
+    RingCall ring(rpc, selector);
+    const auto ending = [&ring] { return ring.ending(); };
     if (one_way) {
       rq.op = gpulink::kMethodNoReply;
       const bool sent =
-          rpc ? gpulink::shm_rpc_enqueue(rpc, rq, struct_in.data(), nullptr, thread_ending, fd)
+          rpc ? gpulink::shm_rpc_enqueue(rpc, rq, struct_in.data(), nullptr, ending, fd)
               : send_only(fd, rq, struct_in.data());
+      if (rpc && !sent) ring.failed();
       if (sent) g_ordered_dirty.store(true, std::memory_order_release);
       give_ordered(fd, rpc, generation, sent);
       return sent ? 0 : kIOReturnAborted;
     }
     answered = rpc ? gpulink::shm_rpc_exchange(rpc, rq, struct_in.data(), rp, struct_out, &submitted,
-                                               thread_ending, fd)
+                                               ending, fd)
                    : exchange(fd, rq, struct_in.data(), rp, struct_out, nullptr, &submitted);
+    if (rpc && !answered) ring.failed();
     if (answered) g_ordered_dirty.store(false, std::memory_order_release);
     if (unconfirmed && submitted && (!answered || rp.result == kIOReturnAborted))
       *unconfirmed = owner;
@@ -1331,6 +1375,10 @@ bool pci_ids(uint32_t* vendor_id, uint32_t* device_id) {
   if (device_id) *device_id = g_device_id;
   return true;
 }
+void tell_host_frozen() {
+  if (g_host_pid > 0 && has_host()) kill(g_host_pid, SIGUSR2);
+}
+
 bool is_host_pidfd(int fd) { return fd >= 0 && fd == g_host_pidfd; }
 bool has_host() {
   if (!g_present || g_host.empty() || g_host_pid <= 0) return false;

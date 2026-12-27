@@ -3790,6 +3790,7 @@ void log_frozen() {
     logf("ikernel: %s (pid %d) waits for a reply of %s (pid %d)%s, message id %#x", r.waiter, r.waiter_pid, r.comm, r.pid,
          r.taken ? "" : ", which has not read the request", r.id);
   }
+  gpu::tell_host_frozen();
   int32_t late[4];
   int nlate = 0;
   for (bool more = true; more;) {
