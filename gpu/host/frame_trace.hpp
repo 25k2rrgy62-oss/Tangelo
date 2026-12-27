@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Opt-in display request ledger. CLOCK_MONOTONIC stamps; zero means an absent stage.
-// Construct only with --trace-frames: no clocks, allocations or logging otherwise.
+// Display request ledger. CLOCK_MONOTONIC stamps; zero means an absent stage. --trace-frames
+// logs every request, and without it only the slow ones are (SlowFrames), a few a second.
 #pragma once
 #include <cstdint>
 
@@ -22,8 +22,14 @@ class FrameTrace {
 
   void mark(Stage stage) { stamps_[stage] = now_(); }
 
+  // From the frame's swap, where it is known, to `End` or now.
+  uint64_t took() const {
+    const uint64_t from = swap_ns_ && swap_ns_ < stamps_[Start] ? swap_ns_ : stamps_[Start];
+    return (stamps_[End] ? stamps_[End] : now_()) - from;
+  }
+
   void finish(uint64_t result) {
-    mark(End);
+    if (!stamps_[End]) mark(End);
     say_("frame: op=%s surface=%u swap_ns=%llu wait=%llu:%llu release=%llu:%llu "
          "seq=%llu state=%s result=%#llx ns=%llu,%llu,%llu,%llu,%llu,%llu,%llu",
          op_, surface_, number(swap_ns_), number(wait_name_), number(wait_value_),
@@ -43,6 +49,24 @@ class FrameTrace {
   uint32_t surface_;
   uint64_t swap_ns_, wait_name_, wait_value_, release_name_, release_value_;
   uint64_t stamps_[Count]{};
+};
+
+// Which requests' lines a log without --trace-frames has: those of eight frames at 120 Hz or
+// more, the first kMost of each second. One connection's thread alone uses one.
+class SlowFrames {
+ public:
+  static constexpr uint64_t kSlowNs = 66000000, kSecondNs = 1000000000;
+  static constexpr unsigned kMost = 4;
+
+  bool logs(uint64_t took_ns, uint64_t now_ns) {
+    if (took_ns < kSlowNs) return false;
+    if (now_ns - since_ >= kSecondNs) since_ = now_ns, count_ = 0;
+    return ++count_ <= kMost;
+  }
+
+ private:
+  uint64_t since_ = 0;
+  unsigned count_ = 0;
 };
 
 // The two stages a present request shares with the display's clear (surface 0):

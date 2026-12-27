@@ -144,7 +144,7 @@ jobs:
               app/src/dev/idroid/panel/LocalSocketInput.java|app/src/dev/idroid/panel/LocationLink.java|\
               app/src/dev/idroid/panel/Gpu.java|app/src/dev/idroid/panel/NetworkLink.java|app/src/dev/idroid/panel/PanelView.java|\
               app/src/dev/idroid/panel/WifiLink.java|fw/isa_census.py|gpu/host/*|guest/dns/idroid-dns.c|kernel/*|\
-              tests/host/queuewaiterstest.cpp|tests/host/surfacewritestest.cpp)
+              tests/host/queuewaiterstest.cpp|tests/host/surfacewritestest.cpp|tests/host/idlesurfacestest.cpp)
                 host_py=true ;;
             esac
             # The link numbers' registry and every source that declares one (test_link_numbers.py).

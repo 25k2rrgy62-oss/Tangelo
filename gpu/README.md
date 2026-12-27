@@ -220,12 +220,23 @@ vibrancy within the range of the 8-bit framebuffer. Core Animation applies
 the limit before blending the highlight over a pressed button. Clipping only
 at the final store can turn both the Back arrow and its background white.
 
+## Surfaces nobody draws with
+
+A surface whose last holder let go keeps the device's copy of its pixels for a while
+(`gpu/host/idle_surfaces.hpp`), as the kext's dormant blocks do. Asked for again, it needs no
+fill. Once iOS has no reference to it left (`kSurfacePoll`), it is released with no copy to
+pages nobody can read. The rest are released with the copy after 10 s, or past 256 MiB or 256
+surfaces, the oldest first. The `surfaces nobody holds:` log line, once a minute at most, counts
+each. To compare, pass `--no-idle-surfaces`: a surface is then released, and copied, with its
+last holder.
+
 ## Display timing
 
 Pass `HOST_FLAGS=--trace-frames` to a development boot to log each host display
 request, including timeouts and refused pictures. It is independent of `-v` and
-`--trace`: it adds no command-buffer scan. With the switch off there are no extra
-clock reads, trace allocations or log writes. Use short diagnostic windows and
+`--trace`: it adds no command-buffer scan. With the switch off only
+the swaps that took 66 ms or more are logged, at most four a second, and presents read no
+extra clock. Use short diagnostic windows and
 measure animation performance again with the switch off.
 
 Each `frame:` line names the request (`swap` or `present`), IOSurface ID, `swap_ns`
@@ -853,8 +864,8 @@ watch event semaphores or the device cannot export a fence for that submission.
   `RGBA8Unorm` render target in a Shared heap fails with `Gap::HeapTexture`.
   The image accepts memory type mask `0x1`. The heap uses a type with mask
   `0x40`. The device also reports this mismatch on unpatched metal2vulkan.
-- In `gpu-host`: surface seeds and refills, dormant blocks and the copying form of the
-  surface block call are not offered.
+- In `gpu-host`: surface seeds and refills and the copying form of the surface block call are
+  not offered.
 - The library's own tests on the Adreno 840: 2850 of 2871 passed when the port was made
   (`gpu/tests/lib-tests.sh`).
 
