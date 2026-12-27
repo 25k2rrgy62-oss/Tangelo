@@ -18,7 +18,11 @@
 // draws enter the logged swap-to-picture times. The target is three quarters of the
 // refresh period. After an idle gap the first report requests extra headroom (and notifies API
 // 36+ PowerHAL of both CPU and GPU workload increases via APerformanceHint_notifyWorkloadIncrease),
-// while the log keeps the measured time. A Pixel 11 Pro (PowerVR CXTP-48-1536) dragging its Home Screen
+// while the log keeps the measured time. This process's session is also told how long the GPU ran
+// for the frame (gpu_work.hpp; AWorkDuration, API 35), where the frame's report alone does not say
+// that the GPU is what it waited for: a GPU that idles half of each refresh, between one stage and
+// the next, looks lightly loaded to its governor. The CPU's part stays the whole time, as a report
+// without the GPU's has it. A Pixel 11 Pro (PowerVR CXTP-48-1536) dragging its Home Screen
 // at 120 Hz showed 83 to 93 frames a second
 // with no session (--no-frame-hint) and 100 to 109 with one over this process's threads
 // (**measured** 2026-12-11, docs/gpu/powervr.md); one over a single stage's threads did little,
@@ -122,6 +126,8 @@ class FrameHint {
   using CloseSession = void (*)(void* session);
   using SetThreads = int (*)(void* session, const pid_t* tids, size_t size);
   using MaxThreads = int (*)(void* manager);
+  // The whole time, of which the GPU ran `gpu_ns`, for work that began at `start_ns`.
+  using ReportWork = int (*)(void* session, int64_t start_ns, int64_t actual_ns, int64_t gpu_ns);
   using NotifyWorkloadIncrease = int (*)(void* session, bool cpu, bool gpu, const char* debug_name);
   using PreferredRate = int64_t (*)(void* manager);
 
@@ -258,6 +264,7 @@ class FrameHint {
     CreateSession create = nullptr;
     UpdateTarget update_target = nullptr;
     ReportActual report = nullptr;
+    ReportWork report_work = nullptr;  // empty before API 35: the whole time alone
     CloseSession close = nullptr;
     SetThreads set_threads = nullptr;
     MaxThreads max_threads = nullptr;
@@ -266,7 +273,8 @@ class FrameHint {
   };
 
   // `say` writes a line of the host's log.
-  explicit FrameHint(void (*say)(const char* fmt, ...), bool guest_work = true) : say_(say) {
+  explicit FrameHint(void (*say)(const char* fmt, ...), bool guest_work = true, bool gpu_work = true)
+      : say_(say), gpu_work_(gpu_work) {
     defaults();
     if (guest_work) seams_.guest_runtime = &GuestWork::runtime;
   }
@@ -294,9 +302,12 @@ class FrameHint {
   // frame the window drew (`drawn`), or the elapsed time until the present wait timed out. Both
   // durations reach the hint service; only confirmed draws are logged as swap-to-picture times.
   // Nothing for a time of none, or one a second or more (a guest that stood still, not a frame).
-  void report(int64_t actual_ns, int64_t period_ns, bool drawn = true, bool placement_scans = false) {
-    if (actual_ns <= 0 || period_ns <= 0 || actual_ns >= kSecondNs) return;
+  // `gpu_ns` is how long the GPU ran since the report before, 0 where it is not known.
+  void report(int64_t actual_ns, int64_t period_ns, bool drawn = true, bool placement_scans = false,
+              int64_t gpu_ns = 0) {
     std::lock_guard<std::mutex> hold(lock_);
+    if (gpu_ns > 0) gpu_ns_ += gpu_ns;
+    if (actual_ns <= 0 || period_ns <= 0 || actual_ns >= kSecondNs) return;
     if (unsupported_ || !load()) return;
     const int64_t now = seams_.now();
     const int64_t effective_target = (period_ns * 3) / 4;
@@ -382,7 +393,20 @@ class FrameHint {
         guest_ns = std::max(guest_ns, effective_target * 2);
       }
     }
-    send(session_, reported_ns);
+    // The service refuses a start of none. A refusal of the report leaves the whole time alone.
+    if (session_ && gpu_ns > 0 && gpu_ns < kSecondNs && now > reported_ns && seams_.report_work) {
+      if (resume && seams_.notify_workload_increase)
+        seams_.notify_workload_increase(session_, true, true, "idroid-resume");
+      if (const int error = seams_.report_work(session_, now - reported_ns, reported_ns, gpu_ns)) {
+        say_("the frame hint: the GPU's time was refused (%d)", error);
+        seams_.report_work = nullptr;
+        seams_.report(session_, reported_ns);
+      } else {
+        ++gpu_reports_;
+      }
+    } else {
+      send(session_, reported_ns);
+    }
     if (send(guest_session_, guest_ns) && seams_.guest_runtime) ++guest_errors_;
     note(now, actual_ns, drawn);
   }
@@ -561,6 +585,32 @@ class FrameHint {
     return read_proc_stat(tid, nullptr, ticks);
   }
 
+  // AWorkDuration's functions (API 35). One object serves every report, all made under lock_.
+  struct Work {
+    using Set = void (*)(void* work, int64_t ns);
+    static bool load(void* lib) {
+      auto create = reinterpret_cast<void* (*)()>(dlsym(lib, "AWorkDuration_create"));
+      set_start = reinterpret_cast<Set>(dlsym(lib, "AWorkDuration_setWorkPeriodStartTimestampNanos"));
+      set_total = reinterpret_cast<Set>(dlsym(lib, "AWorkDuration_setActualTotalDurationNanos"));
+      set_cpu = reinterpret_cast<Set>(dlsym(lib, "AWorkDuration_setActualCpuDurationNanos"));
+      set_gpu = reinterpret_cast<Set>(dlsym(lib, "AWorkDuration_setActualGpuDurationNanos"));
+      send = reinterpret_cast<int (*)(void*, void*)>(dlsym(lib, "APerformanceHint_reportActualWorkDuration2"));
+      if (!create || !set_start || !set_total || !set_cpu || !set_gpu || !send) return false;
+      if (!work) work = create();
+      return work != nullptr;
+    }
+    static int report(void* session, int64_t start_ns, int64_t actual_ns, int64_t gpu_ns) {
+      set_start(work, start_ns);
+      set_total(work, actual_ns);
+      set_cpu(work, actual_ns);
+      set_gpu(work, gpu_ns);
+      return send(session, work);
+    }
+    static inline void* work = nullptr;
+    static inline Set set_start = nullptr, set_total = nullptr, set_cpu = nullptr, set_gpu = nullptr;
+    static inline int (*send)(void* session, void* work) = nullptr;
+  };
+
   // Whether the hint service's functions and manager are here: looked up once.
   bool load() {
     if (loaded_) return manager_ != nullptr;
@@ -571,6 +621,7 @@ class FrameHint {
     seams_.create = reinterpret_cast<CreateSession>(dlsym(lib, "APerformanceHint_createSession"));
     seams_.update_target = reinterpret_cast<UpdateTarget>(dlsym(lib, "APerformanceHint_updateTargetWorkDuration"));
     seams_.report = reinterpret_cast<ReportActual>(dlsym(lib, "APerformanceHint_reportActualWorkDuration"));
+    if (gpu_work_ && Work::load(lib)) seams_.report_work = &Work::report;
     seams_.close = reinterpret_cast<CloseSession>(dlsym(lib, "APerformanceHint_closeSession"));
     seams_.set_threads = reinterpret_cast<SetThreads>(dlsym(lib, "APerformanceHint_setThreads"));
     seams_.preferred_rate =
@@ -1110,6 +1161,10 @@ class FrameHint {
       say_("the frame hint: 0 frames drawn in %.2f s against %.2f ms; %zu threads", seconds,
            target_ns_ / 1e6, tids_.size() + guest_tids_.size());
     }
+    if (gpu_ns_) {
+      say_("the GPU: busy %.0f ms of %.2f s, %u frames' reported", gpu_ns_ / 1e6, seconds, gpu_reports_);
+      gpu_ns_ = gpu_reports_ = 0;
+    }
     if (timed_out_)
       say_("the frame hint: %zu presents timed out waiting for the window's draw in %.2f s",
            timed_out_, seconds);
@@ -1145,6 +1200,9 @@ class FrameHint {
   std::vector<int32_t> guest_asked_;  // those standing when it was last asked for, in rank
   int64_t guest_target_ns_ = 0;
   bool guest_refused_ = false;
+  const bool gpu_work_ = false;
+  int64_t gpu_ns_ = 0;  // the GPU's, since the second's line before
+  unsigned gpu_reports_ = 0;
   GuestWork guest_work_;
   int64_t guest_cpu_ns_ = 0;
   unsigned guest_samples_ = 0, guest_bounds_ = 0, guest_errors_ = 0;

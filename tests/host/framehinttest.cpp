@@ -558,6 +558,51 @@ void test_workload_increase_on_idle_resume() {
         "without API 36 workload increase, idle resume still keeps boosted duration fallback");
 }
 
+// The host session is told the GPU's part where the service takes one, and the whole time is
+// reported as before where it is not known, not taken or refused.
+void test_gpu_work() {
+  struct Work { int64_t start, total, gpu; };
+  static std::vector<Work> works;
+  static int answer;
+  works.clear();
+  answer = 0;
+  Fake fake;
+  g = &fake;
+  fake.threads = {101, 102};
+  fake.now = 1000000000;
+  auto seams = test_seams();
+  seams.report_work = [](void*, int64_t start, int64_t total, int64_t gpu) {
+    works.push_back({start, total, gpu});
+    return answer;
+  };
+  FrameHint hint(seam_say, seams, &fake);
+  hint.report(4000000, 8000000, true, false, 3000000);
+  check(works.size() == 1 && works[0].start == 996000000 && works[0].total == 4000000 &&
+            works[0].gpu == 3000000 && fake.reports.empty(),
+        "the GPU's part goes with the whole time, once");
+  fake.now += 8000000;
+  hint.report(4000000, 8000000);
+  check(works.size() == 1 && fake.reports == std::vector<int64_t>({4000000}),
+        "a frame whose GPU time is not known reports the whole time alone");
+  fake.now += 300000000;
+  hint.report(3000000, 8000000, true, false, 2000000);
+  check(works.size() == 2 && works[1].total == 12000000 && works[1].gpu == 2000000 &&
+            fake.workload_increases.size() == 1,
+        "a resume asks for its headroom with the GPU's part too");
+  fake.now += 8000000;
+  answer = 22;
+  hint.report(5000000, 8000000, true, false, 2000000);
+  fake.now += 8000000;
+  hint.report(6000000, 8000000, true, false, 2000000);
+  check(works.size() == 3 && fake.reports == std::vector<int64_t>({4000000, 5000000, 6000000}),
+        "a refused part is not tried again, and no frame's time is lost");
+  fake.now += 1000000000;
+  hint.report(5000000, 8000000, true, false, 2000000);
+  bool said = false;
+  for (const auto& line : fake.log) said |= line == "the GPU: busy 11 ms of 1.32 s, 2 frames' reported";
+  check(said, "the second's line has how long the GPU was busy");
+}
+
 // Exercise the real /proc name reader. An ordinary host thread precedes the
 // decoder helper in the list, but only one slot is left after the reporting thread.
 void test_decoder_name() {
@@ -2477,6 +2522,7 @@ void test_active_gpu_client_outranks_sleeping_queues() {
 int main() {
   test_frame_policy();
   test_timeout_samples();
+  test_gpu_work();
   test_thread_cap();
   test_reporter_moves();
   test_reporter_after_worker_rename();

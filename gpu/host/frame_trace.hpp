@@ -4,6 +4,7 @@
 // logs every request, and without it only the slow ones are (SlowFrames), a few a second.
 #pragma once
 #include <cstdint>
+#include <cstdio>
 
 class FrameTrace {
  public:
@@ -28,14 +29,23 @@ class FrameTrace {
     return (stamps_[End] ? stamps_[End] : now_()) - from;
   }
 
+  // The GPU's part since the frame before (gpu_work.hpp): how long it was busy, and its longest
+  // command buffer's start and end on the stamps' clock.
+  void gpu(uint64_t busy_ns, uint64_t start_ns, uint64_t end_ns, const char* name) {
+    gpu_busy_ns_ = busy_ns, gpu_start_ns_ = start_ns, gpu_end_ns_ = end_ns;
+    snprintf(gpu_name_, sizeof gpu_name_, "%s", name);
+  }
+
   void finish(uint64_t result) {
     if (!stamps_[End]) mark(End);
     say_("frame: op=%s surface=%u swap_ns=%llu wait=%llu:%llu release=%llu:%llu "
-         "seq=%llu state=%s result=%#llx ns=%llu,%llu,%llu,%llu,%llu,%llu,%llu",
+         "seq=%llu state=%s result=%#llx ns=%llu,%llu,%llu,%llu,%llu,%llu,%llu "
+         "gpu=%llu longest=%llu,%llu %s",
          op_, surface_, number(swap_ns_), number(wait_name_), number(wait_value_),
          number(release_name_), number(release_value_), number(seqno), state, number(result),
          number(stamps_[Start]), number(stamps_[Ready]), number(stamps_[Locked]),
-         number(stamps_[Posted]), number(stamps_[Notified]), number(stamps_[Returned]), number(stamps_[End]));
+         number(stamps_[Posted]), number(stamps_[Notified]), number(stamps_[Returned]), number(stamps_[End]),
+         number(gpu_busy_ns_), number(gpu_start_ns_), number(gpu_end_ns_), gpu_name_[0] ? gpu_name_ : "-");
   }
 
   uint64_t seqno = 0;  // control-ring present sequence; surface IDs can be reused
@@ -45,6 +55,8 @@ class FrameTrace {
   static unsigned long long number(uint64_t n) { return static_cast<unsigned long long>(n); }
   Say say_;
   Now now_;
+  uint64_t gpu_busy_ns_ = 0, gpu_start_ns_ = 0, gpu_end_ns_ = 0;
+  char gpu_name_[32] = {};
   const char* op_;
   uint32_t surface_;
   uint64_t swap_ns_, wait_name_, wait_value_, release_name_, release_value_;

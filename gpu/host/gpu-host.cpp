@@ -105,6 +105,7 @@
 #include "frame_hint.hpp"
 #include "frame_trace.hpp"
 #include "gpu_perf.hpp"
+#include "gpu_work.hpp"
 #include "idle_surfaces.hpp"
 #include "peer_watch.hpp"
 #include "surface_writes.hpp"
@@ -241,6 +242,7 @@ bool g_trace_pipelines = false;  // Correlate device-loss records even when a co
 bool g_batch = true;  // --no-batch: the bundle's messages one a call, as before SubmitBatch
 bool g_frame_hint = true;  // --no-frame-hint: no performance hint session (frame_hint.hpp)
 bool g_idle_surfaces = true;  // --no-idle-surfaces: a surface block goes with its last holder
+bool g_gpu_work_hint = true;  // --no-gpu-work-hint: the frame hint is not told the GPU's part (gpu_work.hpp)
 bool g_guest_work_hint = true;  // account for app work before the host's display copy
 
 std::string format_log(const char* fmt, ...) {
@@ -2971,8 +2973,11 @@ class Host {
           moved = true;
         }
         RgfxCbComplete done;
-        if (g_verbose && words[1] >= sizeof done) {
+        if (words[1] >= sizeof done) {
           memcpy(&done, const_cast<uint8_t*>(complete + RGFX_RING_HEADER_SIZE + at % data), sizeof done);
+          gpu_work_.add(done.gpu_start_ns, done.gpu_end_ns, c.name.c_str());
+        }
+        if (g_verbose && words[1] >= sizeof done) {
           note_delivery(c, done.gpu_start_ns, done.gpu_end_ns, deferred_logs);
           note_gpu_time(c, done.gpu_start_ns, done.gpu_end_ns, deferred_logs);
           if (g_trace) {
@@ -4093,7 +4098,9 @@ class Host {
     copy_changed_.wait_for(hold, std::chrono::milliseconds(drawn_ms),
                            [&] { return pending->second != CopyState::kPending; });
     const CopyState state = pending->second;
+    const GpuWork::Span gpu = gpu_work_.take();
     if (frame) {
+      frame->gpu(gpu.busy_ns, gpu.start_ns, gpu.end_ns, gpu.name);
       frame->mark(FrameTrace::Notified);
       frame->state = state == CopyState::kDrawn ? "drawn" : state == CopyState::kRefused ? "refused" : "pending";
     }
@@ -4129,7 +4136,8 @@ class Host {
       }
     }
     if (actual_ns && period_ns && g_frame_hint)
-      frame_hint_.report(actual_ns, static_cast<int64_t>(period_ns), drawn, placement_fd_ >= 0);
+      frame_hint_.report(actual_ns, static_cast<int64_t>(period_ns), drawn, placement_fd_ >= 0,
+                         static_cast<int64_t>(gpu.busy_ns));
     return kIOReturnSuccess;
   }
 
@@ -4414,7 +4422,8 @@ class Host {
   static constexpr int kHiddenPresentWaitMs = 100;  // paces backgrounded-app presents to ~10 Hz while bounding evented iOS surface bursts well below 1024 MiB surface RAM
   int present_drawn_ms_ = kPresentDrawnMs;  // how long a present waits for its picture
   std::atomic<uint64_t> presents_not_drawn_{0};
-  FrameHint frame_hint_{say, g_guest_work_hint};
+  FrameHint frame_hint_{say, g_guest_work_hint, g_gpu_work_hint};
+  GpuWork gpu_work_;  // the GPU's part of each frame, for the hint and the slow frames' lines
   enum class CopyState : uint8_t { kPending, kDrawn, kRefused };
   std::atomic<uint64_t> hide_epoch_{0};  // advanced under present_lock_, sampled before waiting
   std::mutex present_lock_;  // all below; held over a present's post, and under no other lock
@@ -4609,6 +4618,8 @@ int main(int argc, char** argv) {
       g_frame_hint = false;
     } else if (!strcmp(argv[arg], "--no-idle-surfaces")) {
       g_idle_surfaces = false;
+    } else if (!strcmp(argv[arg], "--no-gpu-work-hint")) {
+      g_gpu_work_hint = false;
     } else if (!strcmp(argv[arg], "--no-guest-work-hint")) {
       g_guest_work_hint = false;
     } else {
@@ -4619,7 +4630,7 @@ int main(int argc, char** argv) {
     fprintf(stderr,
             "usage: gpu-host [-v] [--trace|--trace-draws] [--display RELAY [--mode WxH]] [--surface-ram MiB] [--no-batch]\n"
             "                [--trace-frames] [--trace-pipelines] [--no-frame-hint] [--no-guest-work-hint]\n"
-            "                [--no-idle-surfaces]\n"
+            "                [--no-gpu-work-hint] [--no-idle-surfaces]\n"
             "                [--driver DIR] [--adapt] [--present-wait-ms MS] SOCKET\n"
             "  SOCKET           \"@name\" is a socket in the abstract namespace\n"
             "  --surface-ram N  the IOSurfaces' memory, which the GPU uses in place: N MiB (1024; 0: none,\n"
@@ -4636,6 +4647,7 @@ int main(int argc, char** argv) {
             "  --no-frame-hint  no performance hint session of this process's threads, which each frame's\n"
             "                   time from its swap to the window's picture is reported to (frame_hint.hpp)\n"
             "  --no-guest-work-hint  use the host's work duration for both frame hint sessions\n"
+            "  --no-gpu-work-hint  the frame hint is not told how long the GPU ran for each frame\n"
             "  --no-idle-surfaces  a surface nobody draws with any more goes at once, its pixels copied to\n"
             "                   iOS's memory, not kept a while for its next use (idle_surfaces.hpp)\n"
             "  --driver DIR     Vulkan through the driver in DIR (libvulkan_freedreno.so) in place of the\n"

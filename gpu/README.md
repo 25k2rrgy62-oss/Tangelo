@@ -257,6 +257,12 @@ kIOReturnUnsupported (0xe00002c7), and a combined swap reports SwapResult::Panel
 the host declined the picture); only a successful release reports 0x5. A clear has no
 copy wait, so its Notified stamp is 0.
 
+After the stamps, `gpu=` is how long the GPU was busy since the frame before, all processes'
+command buffers together, and `longest=` the start and end of its longest one, on the stamps'
+clock, and whose it was. Where a frame waits long between Posted and Notified, a longest that
+fills the wait says the GPU was slow; a short one, that the work reached it late (a pipeline
+still being made, a command buffer another waits for).
+
 The seven `ns` values use CLOCK_MONOTONIC, in this order:
 
 1. Request handling started, after validation and placement for its thread.

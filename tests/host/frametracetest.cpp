@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../../gpu/host/frame_trace.hpp"
+#include "../../gpu/host/gpu_work.hpp"
 #include "../../kernel/gpu_link.h"
 
 static uint64_t tick;
@@ -125,6 +126,7 @@ int main() {
     tick = UINT64_MAX - 16;
     FrameTrace trace(say, now, "present", UINT32_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX);
     trace.seqno = UINT64_MAX;
+    trace.gpu(UINT64_MAX, UINT64_MAX, UINT64_MAX, "a process whose name is longer than its field");
     for (int i = FrameTrace::Ready; i < FrameTrace::End; ++i)
       trace.mark(static_cast<FrameTrace::Stage>(i));
     trace.finish(UINT64_MAX);
@@ -132,6 +134,25 @@ int main() {
           "full sequence identity fits the host log buffer");
     check(lines.back().find("ns=18446744073709551600,18446744073709551601") != std::string::npos,
           "absolute nanosecond stamps keep all 64 bits");
+  }
+  {
+    GpuWork work;
+    work.add(100, 200, "one");
+    work.add(150, 260, "two");
+    work.add(120, 180, "inside");
+    work.add(0, 50, "no start");
+    work.add(300, 300, "empty");
+    const auto span = work.take();
+    check(span.busy_ns == 160, "command buffers that overlap keep the GPU busy once");
+    check(span.start_ns == 150 && span.end_ns == 260 && std::string(span.name) == "two",
+          "the longest is named");
+    const auto none = work.take();
+    check(!none.busy_ns && !none.end_ns && !none.name[0], "a look takes what ran since the last");
+    work.add(240, 280, "three");
+    check(work.take().busy_ns == 20, "time counted before a look is not counted after it");
+    FrameTrace trace(say, now, "swap", 1, 990);
+    trace.finish(5);
+    check(lines.back().find(" gpu=0 longest=0,0 -") != std::string::npos, "a frame the GPU ran nothing for says so");
   }
   return failures ? 1 : 0;
 }
