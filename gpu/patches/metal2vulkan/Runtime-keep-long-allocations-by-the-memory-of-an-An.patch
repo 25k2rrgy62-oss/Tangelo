@@ -1,0 +1,188 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 25k2rrgy62-oss <309097143+25k2rrgy62-oss@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 09:30:02 +0000
+Subject: [PATCH] Runtime: keep long allocations by the memory of an Android
+ phone
+
+An app that opens takes several targets the size of the screen, each longer
+than a pool unit and so an allocation of its own, on the thread that carries
+out the guest's messages. The idle rule keeps 256 MiB of them and frees each
+after 250 ms, so the next app makes them again.
+
+Keep a sixteenth of the phone's memory, from 256 MiB to 1 GiB, and each for
+5 s more. A quiet device and a call short of memory free them as before.
+Other hosts keep the rule they had.
+
+Upstream-Status: Pending
+Signed-off-by: 25k2rrgy62-oss <309097143+25k2rrgy62-oss@users.noreply.github.com>
+---
+ crates/metal2vulkan-runtime/src/memory.rs     | 85 ++++++++++++++++++-
+ .../metal2vulkan-runtime/src/tests/memory.rs  | 19 +++++
+ 2 files changed, 100 insertions(+), 4 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/memory.rs b/crates/metal2vulkan-runtime/src/memory.rs
+index c472fae4a04dfebfb95ff83e0284c44b1206930e..e2fd94af80a0899740d74fb58c9e5c97fea09dcc 100644
+--- a/crates/metal2vulkan-runtime/src/memory.rs
++++ b/crates/metal2vulkan-runtime/src/memory.rs
+@@ -112,6 +112,74 @@ pub(crate) const QUIET_NANOS: u64 = 1_000_000_000;
+ /// sixteen units.
+ pub(crate) const IDLE_LONG_BYTES: u64 = 256 << 20;
+ 
++/// What the device keeps of its idle long allocations, those longer than [`ALLOCATION_LEN`]
++/// ([`LongKeep::of`]).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) struct LongKeep {
++    /// The bytes a class's hold at most while the device is in use, as [`IDLE_LONG_BYTES`] says.
++    pub(crate) bytes: u64,
++    /// How much longer than [`IDLE_AGE_NANOS`] one stays before the idle rule weighs it as due.
++    pub(crate) extra_age: u64,
++}
++
++impl LongKeep {
++    /// The rule of every host but an Android phone: the long bound, and the idle age.
++    pub(crate) const PLAIN: LongKeep = LongKeep {
++        bytes: IDLE_LONG_BYTES,
++        extra_age: 0,
++    };
++
++    /// The rule of an Android phone with `ram` bytes of memory.
++    ///
++    /// There a long allocation is a target the size of the screen, which each app that opens takes
++    /// several of, on the thread that carries out the guest's messages. The driver's
++    /// `vkAllocateMemory` gets and clears its pages, which held that thread 60 to 90 ms at a time
++    /// on a Mali-G615 (driver r44p1): in 278 s of opening apps 190 allocations were freed over the
++    /// 256 MiB bound and 105 were made again within a second of a free of their length. So a class
++    /// keeps a sixteenth of the memory, from [`IDLE_LONG_BYTES`] to 1 GiB, and each for 5 s more,
++    /// which spans the way from one app to the next. A quiet device ([`QUIET_NANOS`]) and a call
++    /// short of memory free them as before.
++    pub(crate) const fn of(ram: u64) -> LongKeep {
++        let share = ram / 16;
++        LongKeep {
++            bytes: if share < IDLE_LONG_BYTES {
++                IDLE_LONG_BYTES
++            } else if share > 1 << 30 {
++                1 << 30
++            } else {
++                share
++            },
++            extra_age: if share < IDLE_LONG_BYTES {
++                0
++            } else {
++                5_000_000_000
++            },
++        }
++    }
++
++    /// The rule of this host.
++    fn here() -> LongKeep {
++        #[cfg(target_os = "android")]
++        {
++            // SAFETY: `sysconf` reads constants of the host.
++            let (pages, page) = unsafe {
++                (
++                    libc::sysconf(libc::_SC_PHYS_PAGES),
++                    libc::sysconf(libc::_SC_PAGESIZE),
++                )
++            };
++            match (u64::try_from(pages), u64::try_from(page)) {
++                (Ok(pages), Ok(page)) => LongKeep::of(pages.saturating_mul(page)),
++                _ => LongKeep::PLAIN,
++            }
++        }
++        #[cfg(not(target_os = "android"))]
++        {
++            LongKeep::PLAIN
++        }
++    }
++}
++
+ /// How soon the block-maker thread reads again a sparse bind that an imported block given back
+ /// waits for ([`bound`]), or the submission that settles an import of host memory given back
+ /// ([`crate::settle`]): either completes with no retirement round to wake the thread where no
+@@ -1557,6 +1625,8 @@ struct State {
+     /// ([`push`](Self::push), [`fit`](Self::fit), [`take_out`](Self::take_out),
+     /// [`Pool::give_back`]).
+     shares: [Share; 2],
++    /// What the device keeps of its idle long allocations.
++    long_keep: LongKeep,
+     /// Per class, the idle allocations' bytes the class's gauge shows.
+     idle_bytes: [u64; 2],
+     /// Of [`held`](Self::held) and [`owned`](Self::owned), in that order, the entries waiting
+@@ -1767,6 +1837,7 @@ impl Pool {
+                 mapped: HashSet::new(),
+                 unmapped: false,
+                 shares: [Share::default(); 2],
++                long_keep: LongKeep::here(),
+                 idle_bytes: [0, 0],
+                 behind: [0, 0],
+                 unit_take_bytes: 0,
+@@ -2891,7 +2962,7 @@ impl Pool {
+     /// The idle rule for `class` in `pass`: its next allocation to free is a retiring one, a
+     /// spilled one that emptied, so the next allocation tries device-local memory again; else,
+     /// while the device is in use, the oldest idle long allocation but the newest where the
+-    /// class's idle long allocations hold more than [`IDLE_LONG_BYTES`] ([`State::over_bound`]),
++    /// class's idle long allocations hold more than [`LongKeep`] says ([`State::over_bound`]),
+     /// whatever its age; else the oldest idle one it weighs ([`State::aging`]), once it is due
+     /// ([`idle_due`]), whatever its age for a call short of memory, and with the class's reserve
+     /// weighed too once the device is quiet and the class holds no block.
+@@ -3558,7 +3629,13 @@ impl State {
+         let reserve = (own.or_else(|| units.next_back())).filter(|_| pass != Pass::Quiet || in_use);
+         let oldest = idle
+             .filter(|allocation| reserve.is_none_or(|reserve| reserve.memory != allocation.memory))
+-            .map(|allocation| (allocation.idle_since, allocation.memory))
++            .map(|allocation| {
++                let mut since = allocation.idle_since;
++                if !allocation.unit() {
++                    since.at = since.at.saturating_add(self.long_keep.extra_age);
++                }
++                (since, allocation.memory)
++            })
+             .min_by_key(|&(since, _)| (since.at, since.events));
+         (oldest, reserve.map_or(0, |reserve| reserve.len))
+     }
+@@ -3572,13 +3649,13 @@ impl State {
+     }
+ 
+     /// Where the idle long allocations of `class`, each longer than [`ALLOCATION_LEN`], hold more
+-    /// than [`IDLE_LONG_BYTES`]: the oldest of them, never the newest.
++    /// than the device keeps of them ([`LongKeep`]): the oldest of them, never the newest.
+     fn over_bound(&self, class: MemoryClass) -> Option<vk::DeviceMemory> {
+         let idle_long = (self.allocations[class.index()].iter()).filter(|allocation| {
+             allocation.live == 0 && !allocation.retiring && !allocation.unit()
+         });
+         let bytes: u64 = idle_long.clone().map(|allocation| allocation.len).sum();
+-        if bytes <= IDLE_LONG_BYTES {
++        if bytes <= self.long_keep.bytes {
+             return None;
+         }
+         let age =
+diff --git a/crates/metal2vulkan-runtime/src/tests/memory.rs b/crates/metal2vulkan-runtime/src/tests/memory.rs
+index 56d73ab5b327069b9799549dcac01ab5ca0360f6..5cd12ada50395a2df743b30a84b3139ef53f67d4 100644
+--- a/crates/metal2vulkan-runtime/src/tests/memory.rs
++++ b/crates/metal2vulkan-runtime/src/tests/memory.rs
+@@ -134,6 +134,25 @@ fn the_idle_clock_is_due_once_the_idle_age_and_the_idle_events_have_passed() {
+     );
+ }
+ 
++/// What an Android phone keeps of its idle long allocations: a sixteenth of its memory within its
++/// bounds, and longer than the idle age only where it keeps at least the plain bound's bytes.
++#[test]
++fn a_phone_keeps_long_allocations_by_its_memory() {
++    use crate::memory::{LongKeep, IDLE_LONG_BYTES};
++    const GIB: u64 = 1 << 30;
++    let keep = |ram| {
++        let LongKeep { bytes, extra_age } = LongKeep::of(ram);
++        (bytes, extra_age)
++    };
++    assert_eq!(keep(0), (IDLE_LONG_BYTES, 0));
++    assert_eq!(keep(3 * GIB), (IDLE_LONG_BYTES, 0));
++    assert_eq!(keep(4 * GIB), (IDLE_LONG_BYTES, 5_000_000_000));
++    assert_eq!(keep(12 * GIB), (768 << 20, 5_000_000_000));
++    assert_eq!(keep(64 * GIB), (GIB, 5_000_000_000));
++    assert_eq!(LongKeep::PLAIN.bytes, IDLE_LONG_BYTES);
++    assert_eq!(LongKeep::PLAIN.extra_age, 0);
++}
++
+ #[cfg(any(m2v_gpu, m2v_cpu_icd))]
+ mod on_device {
+     use crate::device::lock;

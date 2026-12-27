@@ -481,6 +481,10 @@ class DisplayOut {
   void present_ahb(const void* ring_token, AHardwareBuffer* buffer, int fence, int64_t queued_ns,
                    RvgAndroidAhbReleaseFn release_cb, void* release_ctx) {
     std::unique_lock<std::mutex> hold(lock_);
+    if (!said_direct_) {
+      said_direct_ = true;
+      say_("the display: pictures go to the app in hardware buffers, with no window queue");
+    }
     uint64_t not_before_ns = 0;
     bool sure = false;
     const uint32_t swap = presents_.image(queued_ns, mono_ns(), &not_before_ns, &sure);
@@ -851,6 +855,7 @@ class DisplayOut {
   bool paces_frames_ = false;       // the app keeps a frame to the time sent ahead of it ('IDTM')
   bool retired_ = false;
   bool hidden_ = false;  // the app's layer is hidden (hide), until the next present
+  bool said_direct_ = false;  // present_ahb has said once that it is the way taken
   std::set<uint64_t> sent_;          // the buffers this link's app knows
   std::map<std::pair<const void*, AHardwareBuffer*>, uint64_t> fallback_ids_;
   uint64_t next_fallback_id_ = 1;
