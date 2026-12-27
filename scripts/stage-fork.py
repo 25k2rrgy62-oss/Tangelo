@@ -158,6 +158,12 @@ def main():
 """)
     change(settings, 1, r"(?<=return UpdateCheck\.currentVersion\(this\));", '.replace("-beta.", " beta ");')
 
+    # The heat log (app/fork/src), for as long as the panel is on the screen.
+    main = out / f"{JAVA}MainActivity.java"
+    change(main, 1, r"(?<=        if \(Build\.VERSION\.SDK_INT >= 29\) registerThermalListener\(\);\n)", "        HeatLog.start(this);\n")
+    change(main, 1, r"(?<=        if \(Build\.VERSION\.SDK_INT >= 29\) unregisterThermalListener\(\);\n)", "        HeatLog.stop();\n")
+    change(out / f"{JAVA}LogShare.java", 1, r'(?<=LOGS = \{"ikernel\.log", "gpu-host\.log", )', "HeatLog.NAME, ")
+
     # The fork's boot animation goes on for as long as iOS is not there; upstream's stops.
     panel = out / f"{JAVA}PanelView.java"
     change(panel, 1, re.escape("return Math.min(BootAnimation.INTRO, (now - splashStart) / 1000f);"),
