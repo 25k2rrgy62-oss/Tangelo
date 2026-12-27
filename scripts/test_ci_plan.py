@@ -60,6 +60,7 @@ class TestPlan(unittest.TestCase):
             ('kernel/gpu.cpp', ('guest', 'bench', 'host')),
             ('tests/host/queuewaiterstest.cpp', ('host',)),
             ('tests/host/surfacewritestest.cpp', ('host',)),
+            ('tests/host/idlesurfacestest.cpp', ('host',)),
         ):
             with self.subTest(path=path):
                 actual = self.gates(path)

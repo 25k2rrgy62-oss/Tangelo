@@ -109,6 +109,19 @@ int main() {
     check(tick == 100, "a present without --trace-frames reads no clock");
   }
   {
+    tick = 1000;
+    FrameTrace trace(say, now, "swap", 1, 990);
+    trace.mark(FrameTrace::End);
+    check(trace.took() == 12, "a frame's time counts from its swap");
+    SlowFrames slow;
+    const uint64_t second = SlowFrames::kSecondNs;
+    check(!slow.logs(SlowFrames::kSlowNs - 1, 5 * second), "a quick frame is not logged");
+    unsigned logged = 0;
+    for (int i = 0; i < 100; ++i) logged += slow.logs(SlowFrames::kSlowNs, 5 * second + i);
+    check(logged == SlowFrames::kMost, "a slow second logs its first slow frames");
+    check(slow.logs(SlowFrames::kSlowNs, 6 * second), "the next second's are logged again");
+  }
+  {
     tick = UINT64_MAX - 16;
     FrameTrace trace(say, now, "present", UINT32_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX, UINT64_MAX);
     trace.seqno = UINT64_MAX;

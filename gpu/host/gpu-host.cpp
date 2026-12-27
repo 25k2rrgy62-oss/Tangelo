@@ -105,6 +105,7 @@
 #include "frame_hint.hpp"
 #include "frame_trace.hpp"
 #include "gpu_perf.hpp"
+#include "idle_surfaces.hpp"
 #include "peer_watch.hpp"
 #include "surface_writes.hpp"
 #include "queue_waiters.hpp"
@@ -233,12 +234,13 @@ struct Record {
 constexpr uint32_t kRecordMagic = 0x56444749;
 
 bool g_verbose = false;
-bool g_trace_frames = false;  // --trace-frames: display stages on CLOCK_MONOTONIC
+bool g_trace_frames = false;  // --trace-frames: every frame's display stages, not the slow ones' alone
 bool g_trace = false;  // --trace: a line for each command buffer the GPU completed, with what it holds
 bool g_trace_draws = false;  // --trace-draws: --trace, with each render pass's fragment functions
 bool g_trace_pipelines = false;  // Correlate device-loss records even when a command buffer never completes.
 bool g_batch = true;  // --no-batch: the bundle's messages one a call, as before SubmitBatch
 bool g_frame_hint = true;  // --no-frame-hint: no performance hint session (frame_hint.hpp)
+bool g_idle_surfaces = true;  // --no-idle-surfaces: a surface block goes with its last holder
 bool g_guest_work_hint = true;  // account for app work before the host's display copy
 
 std::string format_log(const char* fmt, ...) {
@@ -351,7 +353,10 @@ struct SurfaceBlock {
   uint64_t serial = 0;
   uint64_t ram_offset = 0, length = 0;  // its pages in the surface RAM
   std::map<uint64_t, int> holds;        // client -> its asks not yet let go; none and not `making`
-                                        // or `releasing`: the device refused its release
+                                        // or `releasing`: kept (IdleSurfaces), or `refused`
+  uint32_t context = 0;                 // its last holder's, which its release names
+  bool unreferenced = false;            // iOS has no reference to the surface left
+  bool refused = false;                 // the device refused its release: asked again at a context's close
   bool making = true;                   // its SURFACE_PAGES is not answered yet
   bool releasing = false;               // its BLOCK_RELEASE is not answered yet
   uint64_t cpu_gen = 0;                 // advances on CPU write locks and publications
@@ -536,6 +541,7 @@ class Host {
     peers_.start([this](uint64_t watch_id) { on_peer_gone(watch_id); });
     service_ = std::thread([this] { service_loop(); });
     if (surfaces_in_place_) block_worker_ = std::thread([this] { release_loop(); });
+    if (surfaces_in_place_ && g_idle_surfaces) idle_worker_ = std::thread([this] { idle_loop(); });
     if (shared_pipelines_ && (taken_ & RGFX_FEATURE_PIPELINE_ANSWERS))
       seed_shared_pipelines();
     RgfxDeviceInfo info;
@@ -596,6 +602,7 @@ class Host {
   void serve(int fd) {
     bool display = false;
     SwapTimes swaps;
+    SlowFrames slow_frames;
     Client* client = nullptr;
     auto peer = peers_.add(fd);
     std::vector<uint8_t> packet(sizeof(gpulink::Request) + gpulink::kStructMax);
@@ -692,9 +699,8 @@ class Host {
           const double start = g_verbose ? trace_now_ms() : 0;
           double ready = 0, copied_at = 0;
           std::optional<FrameTrace> frame;
-          if (g_trace_frames)
-            frame.emplace(say, record_now_ns, "swap", static_cast<uint32_t>(rq.in[0]), rq.in[1],
-                          rq.in[3], rq.in[4], rq.in[6], rq.in[7]);
+          frame.emplace(say, record_now_ns, "swap", static_cast<uint32_t>(rq.in[0]), rq.in[1],
+                        rq.in[3], rq.in[4], rq.in[6], rq.in[7]);
           rp.scalars_out = 1;
           bool unwaited = false;
           const auto epoch = hide_epoch_.load(std::memory_order_relaxed);
@@ -745,7 +751,9 @@ class Host {
           // Read -v's end before any log write and finish the frame trace before the -v
           // summary, so neither log's formatting is charged to a release interval.
           const double end = g_verbose && result == gpulink::SwapResult::Released ? trace_now_ms() : 0;
-          if (frame) frame->finish(static_cast<uint64_t>(result));
+          frame->mark(FrameTrace::End);
+          if (g_trace_frames || slow_frames.logs(frame->took(), record_now_ns()))
+            frame->finish(static_cast<uint64_t>(result));
           if (g_verbose && result == gpulink::SwapResult::Released)
             swaps.note(start, ready, copied_at, end);
           break;
@@ -828,7 +836,8 @@ class Host {
           ++surface_polls_;
           surface_checks_ += rq.scalars_in;
           for (uint32_t i = 0; i < rq.scalars_in; ++i) {
-            if (surfaces_.count(static_cast<uint32_t>(rq.in[i]))) ++surface_deferred_;
+            const uint32_t surface = static_cast<uint32_t>(rq.in[i]);
+            if (surface_unreferenced(surface)) ++surface_deferred_;
             else rp.out[0] |= uint64_t{1} << i;
           }
           break;
@@ -3404,6 +3413,7 @@ class Host {
         continue;
       }
       if (b.ram_offset != ram_offset || b.length != length || b.size != size) return kIOReturnBadArgument;
+      if (idle_.forget(surface)) ++idle_again_;
       if (b.holds[c.id]++ == 0) {
         RgfxBlockGrant share = {};
         share.header.type = RGFX_CMD_BLOCK_SHARE;
@@ -3498,11 +3508,13 @@ class Host {
     return kIOReturnSuccess;
   }
 
-  // Drop all of this client's asks. Returns with the lock released. The last holder
-  // releases the block, the device writing its cached pixels before it answers.
+  // Drop all of this client's asks. Returns with the lock released. The last holder's block
+  // is kept with the device's copy of its pixels (idle_loop releases it), or goes now where
+  // iOS is done with the surface.
   void surface_drop(Client& c, SurfaceBlock& b, std::unique_lock<std::mutex>& hold) {
     b.holds.erase(c.id);
-    if (!b.holds.empty()) {
+    const bool keep = b.holds.empty() && g_idle_surfaces && !b.unreferenced;
+    if (!b.holds.empty() || keep) {
       RgfxBlockGrant unshare = {};
       unshare.header.type = RGFX_CMD_BLOCK_UNSHARE;
       unshare.context = c.context;
@@ -3510,16 +3522,101 @@ class Host {
       unshare.size = b.size;
       post(bytes_of(unshare));
       store32(region_ + b.offset + kSurfaceClientsAt, static_cast<uint32_t>(b.holds.size()));
+      if (keep) {
+        b.context = c.context;
+        b.refused = false;
+        idle_.keep(b.surface, b.length, now_ms());
+        ++idle_kept_;
+        idle_changed_.notify_one();
+      }
       hold.unlock();
       return;
     }
+    b.context = c.context;
     b.releasing = true;
     const uint32_t surface = b.surface;
     const uint64_t offset = b.offset;
     // Wait for any in-flight CPU lock sync or resume-warm pin before releasing and reclaiming.
     while (b.syncing || b.warm_pins > 0) surface_changed_.wait(hold);
+    const uint32_t flags = release_flags(b);
     hold.unlock();
-    surface_release(c, surface, offset);
+    surface_release(c.context, surface, offset, flags);
+  }
+
+  // Whether a block still names `surface`'s pages, the kernel having no reference to it left
+  // (surface_lock_ held). One nobody holds is released at once, and one still held as its last
+  // holder lets go, either way without a copy to pages nobody can read.
+  bool surface_unreferenced(uint32_t surface) {
+    auto it = surfaces_.find(surface);
+    if (it == surfaces_.end()) return false;
+    it->second.unreferenced = true;
+    if (idle_.gone(surface)) idle_changed_.notify_one();
+    return true;
+  }
+
+  // The flags of the release of `b`, marked `releasing` (surface_lock_ held). The header's
+  // count of 0 goes with RGFX_BLOCK_RELEASE_UNHELD: past it the device copies all the same.
+  uint32_t release_flags(SurfaceBlock& b) {
+    if (!g_idle_surfaces || !b.unreferenced) return 0;
+    store32(region_ + b.offset + kSurfaceClientsAt, 0);
+    if (b.written || !b.writes.empty()) {
+      ++idle_uncopied_;
+      idle_uncopied_bytes_ += b.length;
+    }
+    return RGFX_BLOCK_RELEASE_NO_CLIENT | RGFX_BLOCK_RELEASE_UNHELD;
+  }
+
+  static uint64_t now_ms() { return record_now_ns() / 1000000; }
+
+  // Releases the kept blocks as they fall due: those iOS is done with together, as an app's
+  // close leaves many, the others, which may copy, one after another beside the frames.
+  void idle_loop() {
+    pthread_setname_np(pthread_self(), "gpu-surfaces");
+    constexpr size_t kTogether = 32;
+    struct Going {
+      uint32_t surface;
+      uint64_t offset, seqno;
+    };
+    std::vector<Going> going;
+    uint64_t logged_at = 0, logged = 0;
+    std::unique_lock<std::mutex> hold(surface_lock_);
+    for (;;) {
+      const uint64_t now = now_ms();
+      if (idle_kept_ != logged && now - logged_at >= 60000) {
+        logged_at = now, logged = idle_kept_;
+        say("surfaces nobody holds: %llu kept, %llu asked for again; %llu released with no copy (%llu MiB), "
+            "%llu for their age or room; %zu now, %llu MiB",
+            (unsigned long long)idle_kept_, (unsigned long long)idle_again_, (unsigned long long)idle_uncopied_,
+            (unsigned long long)(idle_uncopied_bytes_ >> 20), (unsigned long long)idle_aged_, idle_.size(),
+            (unsigned long long)(idle_.bytes() >> 20));
+      }
+      going.clear();
+      while (going.size() < kTogether) {
+        const bool gone = idle_.any_gone();
+        if (!gone && !going.empty()) break;
+        const auto surface = idle_.take(now);
+        if (!surface) break;
+        SurfaceBlock& b = surfaces_.at(*surface);
+        b.releasing = true;
+        while (b.syncing || b.warm_pins > 0) surface_changed_.wait(hold);
+        if (!b.unreferenced) ++idle_aged_;
+        const uint64_t offset = b.offset;
+        const uint32_t context = b.context, flags = release_flags(b);
+        hold.unlock();
+        going.push_back({*surface, offset, release_ask(context, offset, flags)});
+        hold.lock();
+        if (!gone) break;
+      }
+      if (!going.empty()) {
+        hold.unlock();
+        for (const Going& g : going) release_answered(g.surface, g.offset, g.seqno);
+        hold.lock();
+        continue;
+      }
+      const auto due = idle_.due_in(now);
+      if (due) idle_changed_.wait_for(hold, std::chrono::milliseconds(*due + 1));
+      else idle_changed_.wait(hold);
+    }
   }
 
   // The release of surface `surface`'s block, which nobody holds and which is marked `releasing`.
@@ -3527,17 +3624,29 @@ class Host {
   // the surface's, with the device's copy of the pixels: a lock still makes the pages current, a
   // process may ask for the block again, and both release queries keep the pages from another surface,
   // since the release asked again writes that copy to them.
-  bool surface_release(Client& c, uint32_t surface, uint64_t offset) {
+  bool surface_release(uint32_t context, uint32_t surface, uint64_t offset, uint32_t flags) {
+    return release_answered(surface, offset, release_ask(context, offset, flags));
+  }
+
+  // Posts it: its control message.
+  uint64_t release_ask(uint32_t context, uint64_t offset, uint32_t flags) {
     RgfxBlockRelease release = {};
     release.header.type = RGFX_CMD_BLOCK_RELEASE;
-    release.context = c.context;
+    release.context = context;
+    release.flags = flags;
     release.offset = offset;
     release.size = kSurfaceTotal;
+    std::lock_guard<std::mutex> posting(post_lock_);
+    return submit_control(bytes_of(release), RGFX_EVT_COMPLETE);
+  }
+
+  // Waits for its answer. Whether the block went.
+  bool release_answered(uint32_t surface, uint64_t offset, uint64_t seqno) {
     std::vector<uint8_t> reply;
     // As a block's free: the display lets go of the surface it shows where the release waits.
     bool asked = false;
-    post(bytes_of(release), RGFX_EVT_COMPLETE, &reply, nullptr, [&] {
-      if (!asked) asked = present_none("a surface block's release waits", release.offset);
+    await_control(seqno, &reply, nullptr, [&] {
+      if (!asked) asked = present_none("a surface block's release waits", offset);
       return false;
     });
     const uint32_t status = status_of(reply);
@@ -3554,7 +3663,9 @@ class Host {
     }
     {
       std::lock_guard<std::mutex> hold(surface_lock_);
-      surfaces_[surface].releasing = false;
+      SurfaceBlock& b = surfaces_[surface];
+      b.releasing = false;
+      b.refused = true;
       VERBOSE("surface %u: the release of its block at %#llx was answered %u; asked again at a context's close",
               surface, (unsigned long long)offset, status);
     }
@@ -3562,8 +3673,9 @@ class Host {
     return false;
   }
 
-  // After the close of `c`'s context, the releases the device refused, asked again: a process that
-  // ends with textures over its surfaces has them until the close. One whose object is another
+  // After the close of `c`'s context, the blocks kept whose release would name it, before its number
+  // is another's, and the releases the device refused, asked again: a process that ends with
+  // textures over its surfaces has them until the close. One whose object is another
   // context's is refused again, and asked at that one's close.
   void surfaces_release_unheld(Client& c) {
     size_t released = 0, kept = 0;
@@ -3571,21 +3683,24 @@ class Host {
     for (auto it = surfaces_.begin(); it != surfaces_.end();) {
       SurfaceBlock& b = it->second;
       const uint32_t surface = it->first;
-      if (b.making || b.releasing || !b.holds.empty()) {
+      const bool own = b.context == c.context;
+      if (b.making || !b.holds.empty() || (b.releasing ? !own : !own && !b.refused)) {
         ++it;
         continue;
       }
-      if (b.syncing || b.warm_pins > 0) {  // (a CPU lock or resume-warm pin is using the pages: after it)
+      if (b.releasing || b.syncing || b.warm_pins > 0) {  // (a CPU lock or resume-warm pin is using the pages: after it)
         ++surface_retire_waiters_;
         surface_changed_.wait(hold);
         --surface_retire_waiters_;
         it = surfaces_.lower_bound(surface);
         continue;
       }
+      idle_.forget(surface);
       b.releasing = true;
       const uint64_t offset = b.offset;
+      const uint32_t flags = release_flags(b);
       hold.unlock();
-      ++(surface_release(c, surface, offset) ? released : kept);
+      ++(surface_release(c.context, surface, offset, flags) ? released : kept);
       hold.lock();
       it = surfaces_.upper_bound(surface);
     }
@@ -3709,7 +3824,7 @@ class Host {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
     constexpr auto kGonePeerCheck = std::chrono::milliseconds(100);
     auto next_check = std::chrono::steady_clock::now() + kGonePeerCheck;
-    while (surfaces_.count(surface)) {
+    while (surface_unreferenced(surface)) {
       if (std::chrono::steady_clock::now() >= deadline) return kIOReturnTimeout;
       surface_changed_.wait_until(hold, std::min(deadline, next_check));
       if (!surfaces_.count(surface)) break;
@@ -4173,6 +4288,7 @@ class Host {
   std::condition_variable deferred_changed_;
   std::map<uint64_t, Waiter> waiters_;
   std::thread block_worker_;
+  std::thread idle_worker_;
   std::condition_variable returns_changed_;
   // Changes take blocks_lock_ then lock_. Either lock suffices for reading.
   std::array<BlockReturn, kReturnSlots> returns_{};
@@ -4280,6 +4396,9 @@ class Host {
   uint64_t surface_serials_ = 0;
   uint64_t surface_polls_ = 0, surface_checks_ = 0, surface_deferred_ = 0;
   uint64_t surface_locks_ = 0, surface_downloads_ = 0;
+  IdleSurfaces idle_;  // the blocks nobody holds that idle_loop releases
+  std::condition_variable idle_changed_;
+  uint64_t idle_kept_ = 0, idle_again_ = 0, idle_aged_ = 0, idle_uncopied_ = 0, idle_uncopied_bytes_ = 0;
   uint32_t surfaces_refused_ = 0, surface_downloads_refused_ = 0, surface_waits_out_ = 0;
 
   DisplayOut* display_out_ = nullptr;  // --display: where presented surfaces go
@@ -4481,6 +4600,8 @@ int main(int argc, char** argv) {
       g_batch = false;
     } else if (!strcmp(argv[arg], "--no-frame-hint")) {
       g_frame_hint = false;
+    } else if (!strcmp(argv[arg], "--no-idle-surfaces")) {
+      g_idle_surfaces = false;
     } else if (!strcmp(argv[arg], "--no-guest-work-hint")) {
       g_guest_work_hint = false;
     } else {
@@ -4491,6 +4612,7 @@ int main(int argc, char** argv) {
     fprintf(stderr,
             "usage: gpu-host [-v] [--trace|--trace-draws] [--display RELAY [--mode WxH]] [--surface-ram MiB] [--no-batch]\n"
             "                [--trace-frames] [--trace-pipelines] [--no-frame-hint] [--no-guest-work-hint]\n"
+            "                [--no-idle-surfaces]\n"
             "                [--driver DIR] [--adapt] [--present-wait-ms MS] SOCKET\n"
             "  SOCKET           \"@name\" is a socket in the abstract namespace\n"
             "  --surface-ram N  the IOSurfaces' memory, which the GPU uses in place: N MiB (1024; 0: none,\n"
@@ -4507,6 +4629,8 @@ int main(int argc, char** argv) {
             "  --no-frame-hint  no performance hint session of this process's threads, which each frame's\n"
             "                   time from its swap to the window's picture is reported to (frame_hint.hpp)\n"
             "  --no-guest-work-hint  use the host's work duration for both frame hint sessions\n"
+            "  --no-idle-surfaces  a surface nobody draws with any more goes at once, its pixels copied to\n"
+            "                   iOS's memory, not kept a while for its next use (idle_surfaces.hpp)\n"
             "  --driver DIR     Vulkan through the driver in DIR (libvulkan_freedreno.so) in place of the\n"
             "                   device's own, by libidroid_vulkan.so beside this program\n"
             "  --adapt          show Vulkan 1.1 and 1.2 drivers to the runtime as 1.3\n"
