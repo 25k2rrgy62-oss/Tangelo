@@ -76,13 +76,13 @@ and controllers are as in iDroid: see [its README](https://github.com/tiann/iDro
 ## If something goes wrong
 
 Right after the problem, before you open the app again, long-press Tangelo's icon →
-**Settings** → **Feedback and diagnostics** → **Share logs**. The ZIP can contain personal
+**Share logs**. The ZIP can contain personal
 information, so look through it before you share it.
 
 ## Building
 
-Every change to `main` is built and put on the pre-release `tangelo-beta`. For another branch, use
-**Actions → APK → Run workflow**. To build on a computer, see [docs/building.md](docs/building.md).
+Every change to `main` is built and put on the pre-release `tangelo-beta`. For a test build of
+another branch, which is not released, use **Actions → APK → Run workflow**. To build on a computer, see [docs/building.md](docs/building.md).
 
 | Document | Contents |
 | --- | --- |
@@ -100,7 +100,7 @@ Arm, Apple or Google. iOS and iPhone are trademarks of Apple Inc.; Android is a 
 Google LLC. This repository contains no firmware and no code of Apple's.
 
 The name iDroid and its picture are the iDroid project's ([TRADEMARKS.md](TRADEMARKS.md)). The
-picture is still in this repository and on the helper app inside iOS. Its Android robot is
+picture is still in this repository. Its Android robot is
 reproduced or modified from work created and shared by Google and used according to terms
 described in the [Creative Commons 3.0 Attribution License](https://creativecommons.org/licenses/by/3.0/).
 

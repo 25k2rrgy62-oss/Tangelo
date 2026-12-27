@@ -428,11 +428,12 @@ jobs:
           gh workflow run site.yml --ref "${{ github.event.repository.default_branch }}" \
             || echo "::warning::could not start the Site workflow for $TAG"
 
-  # This fork's own release (app/fork/README.md): a build of main, or of a branch by hand, as the
-  # pre-release "tangelo-beta", which the app's check for beta builds reads as iDroid's reads "beta".
+  # This fork's own release (app/fork/README.md): a build of main as the pre-release
+  # "tangelo-beta", which the app's check for beta builds reads as iDroid's reads "beta". Another
+  # branch's build, by hand, is a test and is not released.
   tangelo:
     if: >-
-      !cancelled() && needs.build.result == 'success' && startsWith(github.ref, 'refs/heads/')
+      !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/main'
       && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     needs: build
     runs-on: ubuntu-latest
