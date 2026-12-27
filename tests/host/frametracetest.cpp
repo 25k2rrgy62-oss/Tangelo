@@ -165,7 +165,7 @@ int main() {
     auto task = [&](const char* tid, const char* name, int faults, const char* times) {
       mkdir((tasks + "/" + tid).c_str(), 0700);
       FILE* f = fopen((tasks + "/" + tid + "/stat").c_str(), "w");
-      fprintf(f, "%s (%s) S 1 1 1 0 -1 4194304 50 0 %d 0 7 3 0 0 20 0 1 0 5 6 7", tid, name, faults);
+      fprintf(f, "%s (%s) S 1 1 1 0 -1 4194304 50 0 %d 0 7 3 0 0 20 0 1 0 5 6 7 8 9 1 2 3 4 5 6 7 8 9 1 2 17 6 0", tid, name, faults);
       fclose(f);
       f = fopen((tasks + "/" + tid + "/schedstat").c_str(), "w");
       fputs(times, f);
@@ -180,7 +180,10 @@ int main() {
     task("13", "new", 5, "8000000 90000000 9");
     after.look(dir);
     const std::string since = after.since(before);
-    check(since == "8 faults, new ran 8 waited 90, a (b) c ran 40 waited 2", since.c_str());
+    check(since == "8 faults, new ran 8 waited 90 cpu 6, a (b) c ran 40 waited 2 cpu 6", since.c_str());
+    ThreadTimes named;
+    named.look(std::vector<int32_t>{static_cast<int32_t>(getpid()), 0x7ffffff0});
+    check(!named.empty() && named.since(ThreadTimes()).find("cpu -1") == std::string::npos, "a thread by its id");
     ThreadTimes own;
     own.look();
     check(!own.empty(), "this process's own threads are read");

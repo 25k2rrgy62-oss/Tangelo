@@ -117,6 +117,7 @@
 #include <vector>
 
 #include "guest_work.hpp"
+#include "thread_times.hpp"
 
 class FrameHint {
   using GetManager = void* (*)();
@@ -1174,6 +1175,14 @@ class FrameHint {
            static_cast<long long>(guest_samples_ ? guest_cpu_ns_ / guest_samples_ / 1000 : 0), guest_errors_);
       guest_cpu_ns_ = guest_samples_ = guest_bounds_ = guest_errors_ = 0;
     }
+    // What iOS's threads in the session did in that second: a frame iOS gave late shows in none of
+    // the times above.
+    if (guest_session_) {
+      ThreadTimes look;
+      look.look(guest_tids_);
+      if (!guest_look_.empty() && !look.empty()) say_("iOS's threads: %s", look.since(guest_look_).c_str());
+      guest_look_ = std::move(look);
+    }
     times_.clear();
     timed_out_ = 0;
     since_ = now;
@@ -1203,6 +1212,7 @@ class FrameHint {
   const bool gpu_work_ = false;
   int64_t gpu_ns_ = 0;  // the GPU's, since the second's line before
   unsigned gpu_reports_ = 0;
+  ThreadTimes guest_look_;  // iOS's threads at the last note
   GuestWork guest_work_;
   int64_t guest_cpu_ns_ = 0;
   unsigned guest_samples_ = 0, guest_bounds_ = 0, guest_errors_ = 0;

@@ -266,7 +266,9 @@ still being made, a command buffer another waits for).
 A swap whose picture took 60 ms or more has a second line, `frame: seq=N stalled`, at most four
 a second: what this process's threads did from then until it was drawn, the six that ran or
 waited for a CPU the most, in ms, and all of its page faults that read memory back (from swap,
-or a file). None of them busy says that iOS had not given the work yet.
+or a file). None of them busy says that iOS had not given the work yet. `iOS's threads:` says the
+same of iOS's threads in the frame hint's session, each second, with the CPU each ran on last;
+and `the display: N pictures were on the glass` how long the screen took to show the pictures.
 
 The seven `ns` values use CLOCK_MONOTONIC, in this order:
 

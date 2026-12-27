@@ -22,9 +22,16 @@ class ThreadTimes {
   struct Times {
     std::string name;
     uint64_t ran_ns = 0, waited_ns = 0, faults = 0;
+    int cpu = -1;  // the one it ran on last
   };
 
   bool empty() const { return times_.empty(); }
+
+  // Threads of any process of the app's: iOS's.
+  void look(const std::vector<int32_t>& tids) {
+    times_.clear();
+    for (const int32_t tid : tids) look_at("/proc/" + std::to_string(tid), tid);
+  }
 
   void look(const char* tasks = "/proc/self/task") {
     times_.clear();
@@ -32,14 +39,7 @@ class ThreadTimes {
     if (!dir) return;
     while (const dirent* e = readdir(dir)) {
       if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
-      Times t;
-      char text[512];
-      const std::string task = std::string(tasks) + "/" + e->d_name;
-      unsigned long long ran = 0, waited = 0;
-      if (!read(task + "/stat", text) || !stat(text, &t)) continue;
-      if (read(task + "/schedstat", text) && sscanf(text, "%llu %llu", &ran, &waited) == 2)
-        t.ran_ns = ran, t.waited_ns = waited;
-      times_[atoi(e->d_name)] = std::move(t);
+      look_at(std::string(tasks) + "/" + e->d_name, atoi(e->d_name));
     }
     closedir(dir);
   }
@@ -66,7 +66,8 @@ class ThreadTimes {
     std::string text = std::to_string(faults) + " faults";
     for (const Times& t : most) {
       char part[96];
-      snprintf(part, sizeof part, ", %s ran %.0f waited %.0f", t.name.c_str(), t.ran_ns / 1e6, t.waited_ns / 1e6);
+      snprintf(part, sizeof part, ", %s ran %.0f waited %.0f cpu %d", t.name.c_str(), t.ran_ns / 1e6,
+               t.waited_ns / 1e6, t.cpu);
       text += part;
     }
     return text;
@@ -74,6 +75,16 @@ class ThreadTimes {
 
  private:
   static constexpr size_t kNamed = 6;
+
+  void look_at(const std::string& task, int tid) {
+    Times t;
+    char text[512];
+    unsigned long long ran = 0, waited = 0;
+    if (!read(task + "/stat", text) || !stat(text, &t)) return;
+    if (read(task + "/schedstat", text) && sscanf(text, "%llu %llu", &ran, &waited) == 2)
+      t.ran_ns = ran, t.waited_ns = waited;
+    times_[tid] = std::move(t);
+  }
 
   static bool read(const std::string& path, char (&text)[512]) {
     const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
@@ -85,14 +96,20 @@ class ThreadTimes {
     return true;
   }
 
-  // "TID (NAME) STATE ..." with the major faults ten fields on; a name may hold any character.
+  // "TID (NAME) STATE ..." with the major faults ten fields on, and the CPU after 26 more; a name
+  // may hold any character.
   static bool stat(const char* text, Times* t) {
     const char* open = strchr(text, '(');
     const char* close = strrchr(text, ')');
     if (!open || !close || close < open) return false;
     t->name.assign(open + 1, close);
     unsigned long long faults = 0;
-    if (sscanf(close + 1, " %*c %*d %*d %*d %*d %*d %*u %*u %*u %llu", &faults) != 1) return false;
+    if (sscanf(close + 1,
+               " %*c %*d %*d %*d %*d %*d %*u %*u %*u %llu"
+               " %*u %*u %*u %*d %*d %*d %*d %*d %*d %*u %*u %*d %*u %*u %*u %*u %*u %*u %*u %*u %*u %*u %*u %*u %*u"
+               " %*d %d",
+               &faults, &t->cpu) < 1)
+      return false;
     t->faults = faults;
     return true;
   }
