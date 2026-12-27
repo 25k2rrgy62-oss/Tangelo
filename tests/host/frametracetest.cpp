@@ -181,6 +181,17 @@ int main() {
     after.look(dir);
     const std::string since = after.since(before);
     check(since == "8 faults, new ran 8 waited 90 cpu 6, a (b) c ran 40 waited 2 cpu 6", since.c_str());
+    // The library's own thread that ran most, by its name: not another's, nor one that ran less.
+    check(after.busiest(before, 1) == 0, "no thread of the library's, none busiest");
+    task("14", "rvg-ring0-1", 0, "9000000 0 9");
+    task("15", "m2v-submit", 0, "20000000 0 9");
+    task("16", "rvg-lane-2", 0, "90000000 0 9");
+    before.look(dir);
+    task("14", "rvg-ring0-1", 0, "18000000 0 9");
+    task("15", "m2v-submit", 0, "28000000 0 9");
+    after.look(dir);
+    check(after.busiest(before, 6000000) == 14, "the one that ran most between the looks");
+    check(after.busiest(before, 9000001) == 0, "none that ran for as long");
     ThreadTimes named;
     named.look(std::vector<int32_t>{static_cast<int32_t>(getpid()), 0x7ffffff0});
     check(!named.empty() && named.since(ThreadTimes()).find("cpu -1") == std::string::npos, "a thread by its id");

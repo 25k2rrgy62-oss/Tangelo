@@ -164,7 +164,19 @@ void on_signal(int) {
   errno = saved;
 }
 
+std::mutex g_dumping;  // one thread writes its frames at a time
+
+// The frames of the thread `tid` alone, where it runs: its caller goes on once they are written, or
+// after 20 ms.
+void dump(int tid) {
+  std::lock_guard<std::mutex> one(g_dumping);
+  g_pending.store(1);
+  if (syscall(SYS_tgkill, getpid(), tid, kSignal) != 0) return;
+  for (int i = 0; i < 100 && g_pending.load(); ++i) usleep(200);
+}
+
 void dump_all() {
+  std::lock_guard<std::mutex> one(g_dumping);
   DIR* d = opendir("/proc/self/task");
   if (!d) return;
   int self = static_cast<int>(syscall(SYS_gettid));
@@ -4102,7 +4114,22 @@ class Host {
       // The answer needs the lock, and must not wait for the look.
       hold.unlock();
       frame->stalled.look();
+      ThreadTimes before = frame->stalled;
       hold.lock();
+      // Where the library's busiest thread is while the frame waits on: what the frame is held by
+      // where a thread here runs all through it. A few to a stall, and to a session.
+      for (int i = 0; i < kStallDumps && stall_dumps_ < kStallDumpsMost &&
+                      !copy_changed_.wait_for(hold, std::chrono::milliseconds(kStallDumpMs), answered);
+           ++i) {
+        hold.unlock();
+        ThreadTimes now;
+        now.look();
+        const int tid = now.busiest(before, kStallDumpMs * 1000000ull / 2);
+        if (tid) threads::dump(tid);
+        before = std::move(now);
+        hold.lock();
+        if (tid) ++stall_dumps_;
+      }
     }
     copy_changed_.wait_until(hold, deadline, answered);
     const CopyState state = pending->second;
@@ -4429,6 +4456,8 @@ class Host {
   static constexpr uint64_t kSwapWaitMaxMs = 60000;  // the most of a swap's wait a present adds to it
   static constexpr int kHiddenPresentWaitMs = 100;  // paces backgrounded-app presents to ~10 Hz while bounding evented iOS surface bursts well below 1024 MiB surface RAM
   static constexpr int kStallMs = 60;  // a swap's wait from which the log says what the threads here did
+  static constexpr int kStallDumps = 3, kStallDumpMs = 12, kStallDumpsMost = 300;
+  int stall_dumps_ = 0;  // the times a stall's busiest thread wrote its frames, under present_lock_
   int present_drawn_ms_ = kPresentDrawnMs;  // how long a present waits for its picture
   std::atomic<uint64_t> presents_not_drawn_{0};
   FrameHint frame_hint_{say, g_guest_work_hint, g_gpu_work_hint};

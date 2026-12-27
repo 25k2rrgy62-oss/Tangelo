@@ -407,6 +407,14 @@ jobs:
           name: ${{ env.NAME }}
           path: out/
           if-no-files-found: error
+      # The names of the graphics library's functions, which the APK's copy has none of: what a
+      # test build's log says of a late picture (gpu-host's "thread") is module and offset.
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: symbols
+          path: build/gpu/dist/lib/libreims_vgpu.so
+          retention-days: 30
 
   # Both publishing jobs say build's result themselves: the implicit success() looks at every job
   # before, and ios, skipped where its parts are kept, would skip them too.

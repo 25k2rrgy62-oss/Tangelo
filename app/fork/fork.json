@@ -2,7 +2,7 @@
   "id": "app.tangelo.panel",
   "name": "Tangelo",
   "version": "2.0.0",
-  "beta": 9,
+  "beta": 10,
   "repo": "25k2rrgy62-oss/Tangelo",
   "upstream": {
     "tag": "v0.12.0",

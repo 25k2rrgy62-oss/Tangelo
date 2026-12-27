@@ -73,6 +73,22 @@ class ThreadTimes {
     return text;
   }
 
+  // The one of the graphics library's own threads (rvg-, m2v-) that ran most since `before`, of
+  // those that ran `least_ns` or more; 0 where none did.
+  int busiest(const ThreadTimes& before, uint64_t least_ns) const {
+    int busiest = 0;
+    uint64_t most = least_ns;
+    for (const auto& [tid, now] : times_) {
+      if (now.name.compare(0, 4, "rvg-") != 0 && now.name.compare(0, 4, "m2v-") != 0) continue;
+      const auto it = before.times_.find(tid);
+      const uint64_t was = it == before.times_.end() ? 0 : std::min(it->second.ran_ns, now.ran_ns);
+      if (now.ran_ns - was < most) continue;
+      most = now.ran_ns - was;
+      busiest = tid;
+    }
+    return busiest;
+  }
+
  private:
   static constexpr size_t kNamed = 6;
 
