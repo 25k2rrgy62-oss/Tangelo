@@ -45,6 +45,7 @@
 #include "gen/island_phones.inc"
 #include "gpu.h"
 #include "compositor_place.h"
+#include "freeze_watch.h"
 #include "cpu_topo.h"
 #include "home_cores.h"
 #include "hostlink.h"
@@ -2921,6 +2922,7 @@ constexpr uint32_t kSwapWaitMs = 1000;
 // for that (swap_end).
 constexpr size_t kSwapsAhead = 1;
 constexpr int kSwapLimitMs = 100;
+FreezeWatch g_freeze_watch;  // touches (touch_from_host) that no swap answers
 
 bool valid_picture_layout(const iosurface::Props& lay) {
   const uint32_t w = static_cast<uint32_t>(lay.width), h = static_cast<uint32_t>(lay.height);
@@ -3379,6 +3381,7 @@ uint64_t swap_event_name(uint32_t port) {
 }
 
 void swap_end(Swap swap) {
+  g_freeze_watch.drew();
   frame_info_asked(swap.id, swap.requested);
   std::unique_lock<std::mutex> hold(g_swaps_lock);
   if (g_swaps_pid != getpid()) {
@@ -3772,6 +3775,24 @@ bool is_indirect_touchpad(int node) {
   return !integrated || !integrated->b;
 }
 
+// Has this process and SpringBoard write what each of their threads waits in (kDumpSignal).
+void log_frozen() {
+  int32_t pids[1024];
+  const int n = std::min<int>(proc::host_pids(pids, 1024), 1024);
+  logf("ikernel: nothing was drawn for the touches of %lld s: the threads of backboardd and SpringBoard follow",
+       static_cast<long long>(FreezeWatch::kSilentMs / 1000));
+  for (int i = 0; i < n; ++i) {
+    char path[32], name[24] = {};
+    snprintf(path, sizeof path, "/proc/%d/comm", pids[i]);
+    const int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) continue;
+    const ssize_t got = read(fd, name, sizeof name - 1);
+    close(fd);
+    if (got > 0 && !strncmp(name, "SpringBoard", 11)) kill(pids[i], kDumpSignal);
+  }
+  kill(getpid(), kDumpSignal);
+}
+
 // A touch becomes what a digitizer driver reports: a hand event (the collection) with one
 // finger event per contact. For an indirect touchpad (e.g. Apple TV Siri Remote, 0x0D/0x05,
 // DisplayIntegrated=false), omit kOptDisplayIntegrated and kFromEdgeTip so backboardd/UIKit
@@ -3784,6 +3805,7 @@ void touch_from_host(HidService& d, uint32_t finger, uint32_t phase, float x, fl
   auto& f = fingers[finger];
   if ((phase == 0) == f.down) return;  // a second down, or a move or up with no contact
   if (!car && !finger && phase == 0) home_cores::begin();
+  if (!car && !finger && phase == 0 && g_freeze_watch.touched(static_cast<int64_t>(now_ns() / 1000000))) log_frozen();
   if (!car && !finger && phase >= 2) home_cores::end();
   f.x = x < 0 ? 0 : x > 1 ? 1 : x;
   f.y = y < 0 ? 0 : y > 1 ? 1 : y;
