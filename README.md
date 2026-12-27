@@ -77,7 +77,7 @@ and controllers are as in iDroid: see [its README](https://github.com/tiann/iDro
 ## If something goes wrong
 
 Right after the problem, before you open the app again, long-press Tangelo's icon →
-**Share logs**. The ZIP can contain personal
+**Share logs**, and press **Share logs** on the page that opens. The ZIP can contain personal
 information, so look through it before you share it.
 
 ## Building

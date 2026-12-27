@@ -120,8 +120,8 @@ def main():
     change(out / f"{JAVA}UpdateCheck.java", 1, r'(?<=new Release\(version, ")iDroid(?= ")', name)
     change(out / f"{JAVA}ExitReport.java", 1, r'(?<=return ")iDroid(?= ")', name)
     change(out / f"{JAVA}FirmwareDownload.java", 1, "(?<=lacks members )iDroid(?= needs)", name)
-    # The way to the logs, from the settings' first page and from a long press on the app's icon.
-    # Both open the page that has them (upstream's). Its own row collects and shares them.
+    # A long press on the app's icon has a way to the logs too: it opens the page that has them
+    # (upstream's), whose own row collects and shares them.
     shortcuts = out / "res/xml/shortcuts.xml"
     change(shortcuts, 1, "</shortcuts>", f'''    <shortcut
         android:shortcutId="logs"
@@ -137,12 +137,6 @@ def main():
         </intent>
     </shortcut>
 </shortcuts>''')
-    support = "getString(R.string.settings_cat_support), null, null, v -> go(Page.SUPPORT));\n"
-    change(settings, 1, re.escape(support), support
-           + "        ui.leadingRow(g, R.drawable.ic_ui_home_diagnostics, neutral,\n"
-           + "                getString(R.string.settings_logs), getString(R.string.settings_logs_detail), null,\n"
-           + "                v -> startActivity(new Intent(this, SettingsActivity.class)\n"
-           + '                        .putExtra(EXTRA_PAGE, Page.SUPPORT.name())));\n')
     change(out / f"{JAVA}LogShare.java", 2, "idroid-logs-", f"{slug}-logs-")
 
     # The fork's boot animation goes on for as long as iOS is not there; upstream's stops.
