@@ -71,7 +71,7 @@ def main():
     change(manifest, 1, r'(?<=android:label=")iDroid(?=")', name)
     change(out / "res/xml/shortcuts.xml", 1, rf'(?<=android:targetPackage="){ours}(?=")', app_id)
     change(out / "res/values/colors.xml", 1, r'(?<=name="ic_launcher_background">)#\w+', fork["icon_background"])
-    # The app's own colour in place of iDroid's green. "ok" stays green: it says that a thing is well.
+    # The app's own colour in place of iDroid's green, the ticks and the choice that is picked too.
     for folder, colors in fork["colors"].items():
         for color, value in colors.items():
             change(out / f"res/{folder}/colors.xml", 1, rf'(?<=<color name="{color}">)#\w+', value)
