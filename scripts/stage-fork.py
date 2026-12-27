@@ -101,9 +101,10 @@ def main():
            '            }')
     settings = out / f"{JAVA}SettingsActivity.java"
     change(settings, 1, r'(?<=label\(head, ")iDroid(?=")', name)
-    site_shown = re.sub(r"^https://|#.*$", "", fork["site"])
-    change(settings, 1, r'(?<=SITE = ")https://idroid\.run(?=")', fork["site"])
-    change(settings, 1, r'(?<=about_site\), ")idroid\.run(?=")', site_shown)
+    # No website of its own: the source is its page. The row goes, and what the search has of it.
+    change(settings, 1, r' *static final String SITE = "https://idroid\.run";\n', "")
+    change(settings, 1, r' *row\(g, getString\(R\.string\.about_site\), .*\n', "")
+    change(settings, 1, r' *indexSetting\(R\.string\.about_site,\n(?:.*\n){2}', "")
     components = 'g = group(getString(R.string.licenses_components));\n'
     change(settings, 1, re.escape(components), components
            + '        row(g, "iDroid", "GPL-3.0-or-later",\n'
