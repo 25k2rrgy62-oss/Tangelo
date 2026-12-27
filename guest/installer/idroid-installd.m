@@ -832,8 +832,11 @@ static void turnOffGuestBluetooth(void) {
   });
 }
 
+#include "auto_test.m"
+
 // Only fixed actions and Settings pages are accepted.
 static void runAction(char command) {
+  if (command == 'T') { runAutoTest(); return; }
   if (command == 'B') { turnOffGuestBluetooth(); return; }
   if (command == 'D') { checkNetwork(); return; }
   if (command == 'R' || command == 'r') {
