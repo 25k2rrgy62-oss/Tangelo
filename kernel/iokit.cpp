@@ -44,8 +44,6 @@
 #include "frame_phase.h"
 #include "gen/island_phones.inc"
 #include "gpu.h"
-#include "compositor_place.h"
-#include "cpu_topo.h"
 #include "home_cores.h"
 #include "hostlink.h"
 #include "iokit_package.h"
@@ -74,7 +72,6 @@ uint32_t g_panel_ppi = 0;
 int g_touch_rotate = 0;
 int g_glass_lead_us = -1;
 bool g_frame_pace = true;
-bool g_swap_limit = true;
 bool g_adaptive_phase = false;
 bool g_dynamic_island = false;
 
@@ -2917,10 +2914,6 @@ struct Swap {
 };
 // How long a swap waits for its picture before it is shown as it is.
 constexpr uint32_t kSwapWaitMs = 1000;
-// How many swaps may wait behind the one being shown, and how long SwapEnd holds the compositor
-// for that (swap_end).
-constexpr size_t kSwapsAhead = 1;
-constexpr int kSwapLimitMs = 100;
 
 bool valid_picture_layout(const iosurface::Props& lay) {
   const uint32_t w = static_cast<uint32_t>(lay.width), h = static_cast<uint32_t>(lay.height);
@@ -3162,7 +3155,6 @@ Composer g_composer;
 
 std::mutex g_swaps_lock;
 std::condition_variable g_swaps_changed;
-std::condition_variable g_swaps_taken;  // the thread that shows them has taken one
 std::deque<Swap> g_swaps;
 int g_swaps_pid = 0;  // the process whose thread shows them
 
@@ -3235,7 +3227,6 @@ void* show_swaps(void*) {
       }
       swap = std::move(g_swaps.front());
       g_swaps.pop_front();
-      g_swaps_taken.notify_all();
       superseded_evented =
           !g_front_on_host.load() &&
           last_present_ms != 0 &&
@@ -3441,17 +3432,9 @@ void swap_end(Swap swap) {
       g_swaps.pop_back();
     }
   }
-  const bool limited = g_swap_limit && !is_eventless_swap(swap) && g_front_on_host.load();
   g_swaps.push_back(std::move(swap));
-  g_swaps_changed.notify_all();
-  // A compositor that draws faster than its pictures can be shown gives swap after swap, each
-  // drawn for a time further ahead of the screen, and what the user does shows only behind all
-  // of them: 6 to 8 on a Poco X6 Pro as an app opens, 110 to 250 ms. One may wait behind the one
-  // being shown, which keeps the GPU busy; past that the compositor waits here, and draws its
-  // next frame for the time it then is. Not for long, should what is shown wait for it.
-  if (limited)
-    g_swaps_taken.wait_for(hold, std::chrono::milliseconds(kSwapLimitMs), [] { return g_swaps.size() <= kSwapsAhead; });
   hold.unlock();
+  g_swaps_changed.notify_all();
   release_swaps(dropped);
 }
 
@@ -3550,7 +3533,6 @@ void reset_after_fork() {
   g_matching.clear();
   g_interest.clear();
   new (&g_swaps_changed) std::condition_variable();
-  new (&g_swaps_taken) std::condition_variable();
   // (Left, not cleared: the references their layers hold are the parent's to give back.)
   new (&g_swaps) std::deque<Swap>();
   g_swaps_pid = 0;
@@ -7289,7 +7271,6 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
             frame_thread = true;
             gpu::frame_thread(true);
           }
-          compositor_place::keep(cpu_topo::info().p_mask, frames_now_ms());
           if (log_on(Log::kMissing)) {
             // The whole state, as non-zero 32-bit words (to learn its layout).
             char line[1024];

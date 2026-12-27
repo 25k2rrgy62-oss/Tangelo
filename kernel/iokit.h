@@ -29,8 +29,6 @@ extern int g_glass_lead_us;
 // --no-frame-pace: each swap's picture is shown as soon as the screen can, not at the refresh
 // the swap asks for (kernel/frame_pace.h).
 extern bool g_frame_pace;
-// --no-swap-limit: the compositor may give any number of swaps ahead of the one being shown
-extern bool g_swap_limit;
 extern bool g_adaptive_phase;
 // --dynamic-island: the phone's device tree says it has a Dynamic Island (MobileGestalt's
 // DeviceSupportsDynamicIsland is IODeviceTree:/product's island-notch-location being nonzero),
