@@ -97,6 +97,7 @@
 #include "RgfxUserClientABI.hpp"
 
 #include "gpu_link.h"
+#include "gpu_shm_rpc.h"
 #include "mem_warm.hpp"
 
 #include "control_wait.hpp"
@@ -669,7 +670,7 @@ class Host {
           rp.client = client->id;
           rp.key = client->key;
           rp.scalars_out = 1;
-          rp.out[0] = gpulink::kOpenOneWay;
+          rp.out[0] = gpulink::kOpenOneWay | gpulink::kOpenShmRpc;
           pass_fd = region_fd_;
           break;
         case gpulink::kAttach:
@@ -901,12 +902,48 @@ class Host {
                     rq.selector, rp.result);
           if (rq.op == gpulink::kMethodNoReply) continue;
           break;
+        case gpulink::kAttachShmRpc: {
+          if (!client) {
+            rp.result = kIOReturnNotOpen;
+            break;
+          }
+          const int rpc_fd = static_cast<int>(syscall(SYS_memfd_create, "idroid-gpu-rpc", MFD_CLOEXEC));
+          void* mapped = MAP_FAILED;
+          if (rpc_fd >= 0 && ftruncate(rpc_fd, static_cast<off_t>(sizeof(gpulink::ShmRpc))) == 0) {
+            mapped = mmap(nullptr, sizeof(gpulink::ShmRpc), PROT_READ | PROT_WRITE, MAP_SHARED, rpc_fd, 0);
+          }
+          if (mapped == MAP_FAILED) {
+            if (rpc_fd >= 0) close(rpc_fd);
+            rp.result = kIOReturnNoMemory;
+            break;
+          }
+          auto* rpc = static_cast<gpulink::ShmRpc*>(mapped);
+          gpulink::shm_rpc_init(rpc);
+          if (peer) {
+            std::lock_guard<std::mutex> hold(lock_);
+            shm_rpcs_[peer->id] = {rpc, peer};
+          }
+          rp.scalars_out = 1;
+          rp.out[0] = sizeof(gpulink::ShmRpc);
+          rp.struct_out_size = 0;
+          const bool sent = send_packet(fd, rp, struct_out, rpc_fd);
+          close(rpc_fd);
+          if (sent) serve_shm_rpc(*client, fd, peer.get(), rpc);
+          gpulink::shm_rpc_close(rpc);
+          if (peer) {
+            std::lock_guard<std::mutex> hold(lock_);
+            shm_rpcs_.erase(peer->id);
+          }
+          munmap(rpc, sizeof(gpulink::ShmRpc));
+          goto serve_done;
+        }
         default:
           rp.result = kIOReturnUnsupported;
       }
       rp.struct_out_size = static_cast<uint32_t>(struct_out.size());
       if (!send_packet(fd, rp, struct_out, pass_fd)) break;
     }
+  serve_done:
     if (peer) {
       {
         std::lock_guard<std::mutex> hold(lock_);
@@ -4311,16 +4348,132 @@ class Host {
   uint32_t reclaiming_ = 0;  // detached blocks currently being zeroed off blocks_lock_
   std::map<uint64_t, uint64_t> free_;  // region offset -> bytes, no two adjacent
 
+  // Serves ordered kMethod / kMethodNoReply calls from a client's shared-memory SPSC RPC ring.
+  // The companion AF_UNIX socket stays open for peer-disconnect detection via PeerWatcher.
+  void serve_shm_rpc(Client& c, int fd, const PeerWatcher::Watch* peer, gpulink::ShmRpc* rpc) {
+    auto peer_dead = [&] {
+      if (rpc->closed.load(std::memory_order_acquire) || c.closed.load(std::memory_order_acquire))
+        return true;
+      if (peer && !peer->fallback.load(std::memory_order_acquire))
+        return peer->gone.load(std::memory_order_acquire);
+      return peer_gone(fd);
+    };
+    std::vector<uint8_t> struct_in_buf(gpulink::kStructMax);
+    std::vector<uint8_t> struct_out;
+    uint32_t cons = 0;
+    bool burst_active = false;
+    for (;;) {
+      uint32_t prod = rpc->req_prod.load(std::memory_order_acquire);
+      if (cons == prod) {
+        if (burst_active) {
+          uint64_t spin_start = 0;
+          for (uint32_t i = 0;; ++i) {
+            prod = rpc->req_prod.load(std::memory_order_acquire);
+            if (prod != cons) break;
+            if (rpc->closed.load(std::memory_order_acquire) || c.closed.load(std::memory_order_acquire))
+              return;
+            if ((i & 63u) == 63u) {
+              const uint64_t now = gpulink::shm_rpc_now_ns();
+              if (!spin_start) spin_start = now;
+              else if (now - spin_start >= gpulink::kShmRpcHostSpinNs) break;
+            }
+            gpulink::shm_rpc_pause();
+          }
+          if (cons != prod) continue;
+          burst_active = false;
+        }
+        if (peer_dead()) return;
+        const uint32_t wake_gen = rpc->host_wake_gen.load(std::memory_order_acquire);
+        rpc->host_sleeping.store(1, std::memory_order_seq_cst);
+        prod = rpc->req_prod.load(std::memory_order_seq_cst);
+        if (prod == cons && !peer_dead() &&
+            rpc->host_wake_gen.load(std::memory_order_seq_cst) == wake_gen) {
+          const int timeout_ms = (peer && !peer->fallback.load(std::memory_order_acquire)) ? -1 : 200;
+          gpulink::shm_rpc_futex_wait(&rpc->host_wake_gen, wake_gen, timeout_ms);
+        }
+        rpc->host_sleeping.store(0, std::memory_order_relaxed);
+        continue;
+      }
+
+      const uint32_t pos = cons & gpulink::kShmRpcRingMask;
+      const uint32_t avail = prod - cons;
+      if (avail < sizeof(gpulink::ShmRpcRecordHead)) return;
+      gpulink::ShmRpcRecordHead head{};
+      memcpy(&head, rpc->req_ring + pos, sizeof head);
+      if (head.record_len == 0) {
+        const uint32_t pad = gpulink::kShmRpcRingBytes - pos;
+        if (avail < pad) return;
+        cons += pad;
+        rpc->req_cons.store(cons, std::memory_order_seq_cst);
+        if (rpc->client_space_waiting.load(std::memory_order_seq_cst) != 0)
+          gpulink::shm_rpc_futex_wake(&rpc->req_cons, 1);
+        continue;
+      }
+      if (head.record_len < sizeof(head) + sizeof(gpulink::Request) ||
+          head.record_len > gpulink::kShmRpcRingBytes - pos || (head.record_len & 7u) != 0 ||
+          avail < head.record_len)
+        return;
+
+      gpulink::Request rq{};
+      memcpy(&rq, rpc->req_ring + pos + sizeof head, sizeof rq);
+      if (rq.magic != gpulink::kMagic || rq.scalars_in > gpulink::kScalars ||
+          rq.scalars_out > gpulink::kScalars || rq.struct_in_size > gpulink::kStructMax ||
+          sizeof(head) + sizeof(rq) + rq.struct_in_size > head.record_len ||
+          (rq.op != gpulink::kMethod && rq.op != gpulink::kMethodNoReply))
+        return;
+      if (rq.struct_in_size)
+        memcpy(struct_in_buf.data(), rpc->req_ring + pos + sizeof head + sizeof rq, rq.struct_in_size);
+
+      cons += head.record_len;
+      rpc->req_cons.store(cons, std::memory_order_seq_cst);
+      if (rpc->client_space_waiting.load(std::memory_order_seq_cst) != 0)
+        gpulink::shm_rpc_futex_wake(&rpc->req_cons, 1);
+
+      gpulink::Reply rp{};
+      struct_out.clear();
+      rp.scalars_out = rq.scalars_out;
+      rp.result = call(c, fd, peer, rq, struct_in_buf.data(), rp, struct_out);
+      if (rp.result != kIOReturnSuccess)
+        VERBOSE("client %llu: op %u selector %#x -> %#x", (unsigned long long)c.id, rq.op, rq.selector,
+                rp.result);
+
+      if (rq.op == gpulink::kMethod && head.seq != 0) {
+        rp.struct_out_size = static_cast<uint32_t>(std::min<size_t>(struct_out.size(), gpulink::kStructMax));
+        memcpy(&rpc->reply, &rp, sizeof rp);
+        if (rp.struct_out_size) memcpy(rpc->reply_struct, struct_out.data(), rp.struct_out_size);
+        rpc->reply_seq.store(head.seq, std::memory_order_seq_cst);
+        if (rpc->client_sleeping.load(std::memory_order_seq_cst) != 0)
+          gpulink::shm_rpc_futex_wake(&rpc->reply_seq, 1);
+      }
+      burst_active = true;
+    }
+  }
+
   void on_peer_gone(uint64_t watch_id) {
     std::lock_guard<std::mutex> hold(lock_);
     auto it = conn_clients_.find(watch_id);
     if (it != conn_clients_.end()) it->second->wakes_changed.notify_all();
+    auto sit = shm_rpcs_.find(watch_id);
+    if (sit != shm_rpcs_.end()) {
+      if (sit->second.watch->gone.load(std::memory_order_acquire)) {
+        gpulink::shm_rpc_close(sit->second.rpc);
+      } else {
+        // Watcher entered polling fallback: wake host worker to switch to timed polling
+        // without disconnecting healthy shared-memory clients.
+        gpulink::shm_rpc_wake_host(sit->second.rpc);
+      }
+    }
     deferred_changed_.notify_all();
     events_changed_.notify_all();
   }
 
+  struct ShmRpcWatch {
+    gpulink::ShmRpc* rpc = nullptr;
+    std::shared_ptr<PeerWatcher::Watch> watch;
+  };
   std::mutex lock_;  // all below, and every Client
   std::unordered_map<uint64_t, Client*> conn_clients_;  // peer watch id -> attached client
+  std::unordered_map<uint64_t, ShmRpcWatch> shm_rpcs_;  // peer watch id -> active shm RPC ring & watch
   QueueWaiters queue_waiters_;  // CPU locks and cross-context reads
   std::condition_variable events_changed_;   // events_ (display_wait)
   std::condition_variable deferred_changed_;
