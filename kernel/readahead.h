@@ -33,7 +33,7 @@ inline constexpr uint64_t kMaxSingleFilePrefetch = 8ULL << 20;  // 8 MiB max per
 inline constexpr uint64_t kMaxLaunchFileBudget = 24ULL << 20;   // 24 MiB total launch file mmap
 inline constexpr int64_t kLaunchWindowNs = 1500LL * 1000000LL;  // 1.5 s launch window
 
-inline constexpr uint64_t kMaxCachePrefetchBytes = 24ULL << 20; // 24 MiB cold shared cache
+inline constexpr uint64_t kMaxCachePrefetchBytes = 64ULL << 20; // 64 MiB cold shared cache: 24 was all used by 24 of 45 app starts
 inline constexpr uint64_t kMaxImageTextCold = 2ULL << 20;       // 2 MiB cold __TEXT per dylib
 inline constexpr uint64_t kMaxImageDataCold = 2ULL << 20;       // 2 MiB cold __DATA* per dylib
 inline constexpr uint64_t kMergeGapBytes = 16ULL << 10;         // coalesce <=16 KiB warm gaps
