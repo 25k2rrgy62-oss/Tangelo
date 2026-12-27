@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 25k2rrgy62-oss <309097143+25k2rrgy62-oss@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 04:29:41 +0000
+Subject: [PATCH] Runtime: disable tile-image reads on Mali r44
+
+Since coherent VK_EXT_shader_tile_image is taken without the attachment
+feedback loop, ARM's r44 reads a colour in place through it. On a Poco X6
+Pro (MT6897, Mali-G615 MC6, r44p1, Android 16) the text of the Weather
+widget is then drawn with blocks of its letters missing or in one flat
+colour. iDroid 0.12.0, from before the change, draws it whole on the same
+phone, through input attachments; the logs of both say which way each took
+(unordered-fetch-within-draw there, undefined-fetch-in-helpers here).
+
+Add r44 to DriverBug::TileImageColorRead, beside r49p1, so it goes back to
+ordered render pass input attachments. Newer drivers are left as they are.
+Whether the fault is r49p1's is not known, and that this ends it on the
+phone is still to be seen. Bump RUNTIME_VERSION to 2718.
+
+Upstream-Status: Pending
+Signed-off-by: 25k2rrgy62-oss <309097143+25k2rrgy62-oss@users.noreply.github.com>
+---
+ .../metal2vulkan-runtime/src/driver_bugs.rs   | 13 ++++++++++++
+ .../src/tests/driver_bugs.rs                  | 20 +++++++++++++++++++
+ crates/metal2vulkan/src/cache/mod.rs          |  2 +-
+ 3 files changed, 34 insertions(+), 1 deletion(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/driver_bugs.rs b/crates/metal2vulkan-runtime/src/driver_bugs.rs
+index 20fe17a140f65e0a558e73d778a66ca1b221d03f..3331913ac1f6811a47cafb176777cbf88f6005cd 100644
+--- a/crates/metal2vulkan-runtime/src/driver_bugs.rs
++++ b/crates/metal2vulkan-runtime/src/driver_bugs.rs
+@@ -368,6 +368,19 @@ const ROWS: &[Row] = rows! {
+         repro: "https://github.com/tiann/iDroid/pull/5014",
+         dies: "mali_r49p1_tile_image_color_read_bug_range",
+     },
++    // ARM Mali proprietary driver r44 (MediaTek MT6897 / Mali-G615 MC6, r44p1, Android 16):
++    // the text of a widget is drawn with blocks of its letters missing or in a flat colour in
++    // every build that reads through the tile image, and whole in one from before that was
++    // taken without the feedback loop, which reads through input attachments. The driver is
++    // older than r49p1, whose row is above; whether it is the same fault is not known. Take
++    // the input attachments on every r44.
++    DriverBug {
++        bug: DriverBug::TileImageColorRead,
++        driver: vk::DriverId::ARM_PROPRIETARY,
++        versions: 0x0b00_0000..0x0b40_0000,
++        repro: "https://github.com/25k2rrgy62-oss/Tangelo",
++        dies: "mali_r44_tile_image_color_read_bug_range",
++    },
+ };
+ 
+ /// The bugs of the rows that apply to a driver of ID `driver` at version `version` and
+diff --git a/crates/metal2vulkan-runtime/src/tests/driver_bugs.rs b/crates/metal2vulkan-runtime/src/tests/driver_bugs.rs
+index 3f8c1f4608a85c5c76f6bdf84eede03b9bab0139..953b0654acf89c27cd05b14d6504169adcb24847 100644
+--- a/crates/metal2vulkan-runtime/src/tests/driver_bugs.rs
++++ b/crates/metal2vulkan-runtime/src/tests/driver_bugs.rs
+@@ -106,6 +106,9 @@ fn rows_of(driver: vk::DriverId, version: u32) -> &'static [DriverBug] {
+             DriverBug::InputAttachmentReads,
+             DriverBug::CaptureReplay,
+         ],
++        vk::DriverId::ARM_PROPRIETARY if (0x0b00_0000..0x0b40_0000).contains(&version) => {
++            &[DriverBug::TileImageColorRead]
++        }
+         MESA_KOSMICKRISP => &[DriverBug::IndirectPatchInstances],
+         vk::DriverId::MESA_PANVK => &[DriverBug::OptimalColorAfbc],
+         vk::DriverId::IMAGINATION_PROPRIETARY if version == 0x006a_5136 => &[
+@@ -343,6 +346,23 @@ fn mali_r49p1_tile_image_color_read_bug_range() {
+         .contains(&DriverBug::TileImageColorRead));
+ }
+ 
++/// The ARM Mali r44 tile-image row applies to every ARM proprietary r44 and to no driver beside
++/// it: not r43, not r45, and not Mesa's on the same GPU.
++#[test]
++fn mali_r44_tile_image_color_read_bug_range() {
++    let mali = vk::DriverId::ARM_PROPRIETARY;
++    assert_eq!(applying_to(mali, 0x0aff_ffff, b""), Vec::<DriverBug>::new());
++    for r44 in [0x0b00_0000, 0x0b00_1000, 0x0b3f_ffff] {
++        assert_eq!(
++            applying_to(mali, r44, b""),
++            vec![DriverBug::TileImageColorRead]
++        );
++    }
++    assert_eq!(applying_to(mali, 0x0b40_0000, b""), Vec::<DriverBug>::new());
++    assert!(!applying_to(vk::DriverId::MESA_PANVK, 0x0b00_1000, b"")
++        .contains(&DriverBug::TileImageColorRead));
++}
++
+ /// `applying` reads `vulkan12.driver_info` as NUL-terminated bytes without requiring valid UTF-8,
+ /// keeps the Mali r49p1 rows active when `driver_info` is empty, lacks a NUL terminator, or names
+ /// any other build (including other `v1.r49p1-03bet0.*` suffixes and prefix/substring variants),
+diff --git a/crates/metal2vulkan/src/cache/mod.rs b/crates/metal2vulkan/src/cache/mod.rs
+index ea157c169faf6c3ea61ee4613ac9788d04843482..0043d530c4c9cce444d78f2e888492f77833940a 100644
+--- a/crates/metal2vulkan/src/cache/mod.rs
++++ b/crates/metal2vulkan/src/cache/mod.rs
+@@ -93,7 +93,7 @@ pub const ARTIFACT_FORMAT_VERSION: u32 = 648;
+ /// changes no behaviour, and then updates that hash alone with the commit saying why, or changes
+ /// behaviour and also bumps this version. The commit that bumps it says what changed; this comment
+ /// keeps no history.
+-pub const RUNTIME_VERSION: u32 = 2717;
++pub const RUNTIME_VERSION: u32 = 2718;
+ 
+ /// Writes a digest as lowercase hex.
+ pub(crate) fn write_hex(f: &mut fmt::Formatter<'_>, name: &str, hash: &Hash256) -> fmt::Result {
