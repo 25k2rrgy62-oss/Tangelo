@@ -120,8 +120,8 @@ def main():
     change(out / f"{JAVA}UpdateCheck.java", 1, r'(?<=new Release\(version, ")iDroid(?= ")', name)
     change(out / f"{JAVA}ExitReport.java", 1, r'(?<=return ")iDroid(?= ")', name)
     change(out / f"{JAVA}FirmwareDownload.java", 1, "(?<=lacks members )iDroid(?= needs)", name)
-    # The logs, one press away: from the settings' first page and from a long press on the app's
-    # icon. Both open the page that has them (upstream's) and start collecting there.
+    # The way to the logs, from the settings' first page and from a long press on the app's icon.
+    # Both open the page that has them (upstream's). Its own row collects and shares them.
     shortcuts = out / "res/xml/shortcuts.xml"
     change(shortcuts, 1, "</shortcuts>", f'''    <shortcut
         android:shortcutId="logs"
@@ -134,7 +134,6 @@ def main():
             android:targetPackage="{app_id}"
             android:targetClass="{UPSTREAM_ID}.SettingsActivity">
             <extra android:name="page" android:value="SUPPORT" />
-            <extra android:name="share_logs" android:value="true" />
         </intent>
     </shortcut>
 </shortcuts>''')
@@ -143,9 +142,7 @@ def main():
            + "        ui.leadingRow(g, R.drawable.ic_ui_home_diagnostics, neutral,\n"
            + "                getString(R.string.settings_logs), getString(R.string.settings_logs_detail), null,\n"
            + "                v -> startActivity(new Intent(this, SettingsActivity.class)\n"
-           + '                        .putExtra(EXTRA_PAGE, Page.SUPPORT.name()).putExtra("share_logs", true)));\n')
-    change(settings, 1, r"(?<=        render\(\);\n)(?=        if \(focusSetting != null\) \{\n)",
-           '        if (saved == null && page == Page.SUPPORT && getIntent().hasExtra("share_logs")) shareLogs();\n')
+           + '                        .putExtra(EXTRA_PAGE, Page.SUPPORT.name())));\n')
     change(out / f"{JAVA}LogShare.java", 2, "idroid-logs-", f"{slug}-logs-")
 
     # The fork's boot animation goes on for as long as iOS is not there; upstream's stops.
