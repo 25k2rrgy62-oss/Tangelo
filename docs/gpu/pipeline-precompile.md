@@ -21,7 +21,8 @@ Two changes address this:
 1. **A narrower cache key.** `GpuCacheKey.content` hashed every `.so` in the native library
    directory, `libikernel.so`, `libidroidpanel.so`, `libidroidrelay.so` and `libfwprep.so`
    included. So an update that changed only the kernel wiped the shaders. Those four are now
-   left out.
+   left out, and so is `libgpuhost.so`: it hands the guest's shaders on as they came, and the
+   lowering and the compile are `libreims_vgpu.so`'s and `libreims_vgpu_compile.so`'s.
 2. **Keep the inputs, not the outputs.** gpu-host keeps every pipeline create the guest makes,
    and makes them all again in the background after a wipe, before the screens that use them
    open.

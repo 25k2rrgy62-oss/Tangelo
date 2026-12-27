@@ -34,6 +34,9 @@ public class GpuCacheKeyTest {
             String key = GpuCacheKey.content(host, bundle, "os");
             Files.setLastModifiedTime(host.toPath(), java.nio.file.attribute.FileTime.fromMillis(10000));
             if (!key.equals(GpuCacheKey.content(host, bundle, "os"))) throw new AssertionError("mtime");
+            // gpu-host makes no shader: another build of it keeps them.
+            Files.write(host.toPath(), new byte[]{10, 11});
+            same(key, host, bundle, "os", "gpu-host changed");
             // Libraries that never draw: adding or changing them keeps the shaders.
             for (String name : NOT_GPU) Files.write(libs.resolve(name), new byte[]{7});
             same(key, host, bundle, "os", "a library that never draws added");
