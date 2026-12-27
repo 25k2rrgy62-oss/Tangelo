@@ -282,6 +282,10 @@ void* prefetch_worker_main(void*) {
     }
   }
 
+  // What an app's start found cold, and whether that was more than may be asked for.
+  if (const uint64_t cold = readahead::kMaxCachePrefetchBytes - budget; cold >= (1 << 20))
+    logf("ikernel: launch prefetch: pid %d: %.1f MiB of the shared cache cold%s", getpid(), cold / 1048576.0,
+         g_prefetch.cancel.load(std::memory_order_acquire) ? ", cut short" : budget == 0 ? ", the most asked for" : "");
   g_prefetch.state.store(CachePrefetchState::kIdle, std::memory_order_release);
   shm::futex_wake_all(&g_prefetch.state);
   return nullptr;

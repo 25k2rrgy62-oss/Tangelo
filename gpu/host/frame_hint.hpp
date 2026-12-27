@@ -1182,6 +1182,10 @@ class FrameHint {
       look.look(guest_tids_);
       if (!guest_look_.empty() && !look.empty()) say_("iOS's threads: %s", look.since(guest_look_).c_str());
       guest_look_ = std::move(look);
+      ThreadTimes own;
+      own.look(tids_);
+      if (!own_look_.empty() && !own.empty()) say_("the host's threads: %s", own.since(own_look_).c_str());
+      own_look_ = std::move(own);
     }
     times_.clear();
     timed_out_ = 0;
@@ -1212,7 +1216,7 @@ class FrameHint {
   const bool gpu_work_ = false;
   int64_t gpu_ns_ = 0;  // the GPU's, since the second's line before
   unsigned gpu_reports_ = 0;
-  ThreadTimes guest_look_;  // iOS's threads at the last note
+  ThreadTimes guest_look_, own_look_;  // iOS's threads and this process's at the last note
   GuestWork guest_work_;
   int64_t guest_cpu_ns_ = 0;
   unsigned guest_samples_ = 0, guest_bounds_ = 0, guest_errors_ = 0;
