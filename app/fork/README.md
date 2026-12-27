@@ -6,7 +6,7 @@ version, and it installs beside iDroid without touching its data.
 
 | File | What it is |
 | --- | --- |
-| `fork.json` | the package name, the app's name, the repository its update check asks, its version, the iDroid release a build counts from before the first one of its own, the icon's background, the app's colours (dark in `values`, light in `values-notnight`) |
+| `fork.json` | the package name, the app's name, the repository its update check asks, its version, the number of the beta before it, the iDroid release a build counts from before the first one of its own, the icon's background, the app's colours (dark in `values`, light in `values-notnight`) |
 | `res/` | put over `app/res`: the launcher icon, the logs shortcut's |
 | `release-notes.md` | what the release of that version says |
 | `src/` | put over `app/src`: the boot animation |
@@ -25,4 +25,5 @@ the build is released under that number (its tag has no `v`: `v*` is iDroid's), 
 offers it. Other pushes to `main` are built and not released. A run of the APK workflow on `main`
 by hand, once the version is out, goes on the pre-release `tangelo-beta`, which the app's settings
 offer where beta builds are turned on. One of another branch, by hand (Actions, APK, Run workflow), is
-a test: its APK is with the run and nothing is released.
+a test: its APK is with the run and nothing is released. Until `version` is out it is a beta of it,
+"2.0.0-beta.9": raise `beta` for each one that is handed out, and set it to 1 with a new `version`.

@@ -139,6 +139,25 @@ def main():
 </shortcuts>''')
     change(out / f"{JAVA}LogShare.java", 2, "idroid-logs-", f"{slug}-logs-")
 
+    # "2.0.0-beta.9" comes before 2.0.0, which its phone is offered: upstream reads no more than
+    # the numbers before the dash, as it names no build ahead of its release.
+    change(out / f"{JAVA}UpdateVersion.java", 1,
+           r"        return 0;\n    \}\n\n    private static String release\(String version\) \{\n",
+           """        return Long.compare(beta(a), beta(b));
+    }
+
+    /** The N of "2.0.0-beta.N", and past them all for a version that is no beta. */
+    private static long beta(String version) {
+        String mark = "-beta.";
+        int at = version == null ? -1 : version.indexOf(mark);
+        String n = at < 0 ? "" : version.substring(at + mark.length());
+        return n.matches("[0-9]{1,18}") ? Long.parseLong(n) : Long.MAX_VALUE;
+    }
+
+    private static String release(String version) {
+""")
+    change(settings, 1, r"(?<=return UpdateCheck\.currentVersion\(this\));", '.replace("-beta.", " beta ");')
+
     # The fork's boot animation goes on for as long as iOS is not there; upstream's stops.
     panel = out / f"{JAVA}PanelView.java"
     change(panel, 1, re.escape("return Math.min(BootAnimation.INTRO, (now - splashStart) / 1000f);"),
