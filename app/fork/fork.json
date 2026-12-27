@@ -11,11 +11,13 @@
   "colors": {
     "values": {
       "accent": "#FFFF8A2B",
+      "ok": "#FFFF8A2B",
       "info": "#FFFF8A2B",
       "warn": "#FFFFD60A"
     },
     "values-notnight": {
       "accent": "#FFB84A00",
+      "ok": "#FFB84A00",
       "info": "#FFB84A00",
       "warn": "#FF7A6000"
     }
