@@ -153,6 +153,7 @@ Options accepted by `ikernel` (via `scripts/boot.sh [options]`, `scripts/run.sh`
 | `--no-frame-pace` | Under hardware rendering, shows every picture as soon as it can be instead of keeping each to the refresh its swap asked for ([gpu/README.md](../gpu/README.md), "Frame timing"): for comparing the two. `--log frames` prints what the pace did with each swap (`frame pace: swap N asks for the refresh ...`) |
 | `--frame-pace-depth N` | Under hardware rendering, the most refreshes a picture is kept past the one its swap asked for where frames come late (1 by default, 0 to 7; 120 Hz has room for 3, 60 Hz for 1). More is evener, and later behind the touch |
 | `--no-swap-limit` | Under hardware rendering, lets the compositor give any number of pictures ahead of the one being shown, where otherwise one waits and the compositor is held, for 100 ms at most: for comparing the delay from touch to screen while the GPU cannot keep up |
+| `--no-compositor-first` | Leaves the compositor's thread the niceness and the CPUs iOS and Android give it, where otherwise it goes before the GPU host's frame threads and stays on the fast CPUs while it gives swaps (`kernel/compositor_place.h`): for comparing the two |
 
 ## Panel link & audio link (`tools/panel.py`)
 

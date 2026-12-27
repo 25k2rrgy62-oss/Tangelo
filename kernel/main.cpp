@@ -22,6 +22,7 @@
 #include "bluetooth.h"
 #include "bluetooth_audio.h"
 #include "cellular.h"
+#include "compositor_place.h"
 #include "cpu_topo.h"
 #include "darwin.h"
 #include "device_id.h"
@@ -68,7 +69,7 @@ namespace {
 void usage() {
   fprintf(stderr,
           "usage: ikernel --root DIR [--direct-lookup] [--log trap,missing,load,vm,path] [-e KEY=VALUE]... "
-          "[--device-model MODEL] [--phone-display WxH@SCALE] [--dynamic-island activities|always] [--panel-port N] [--panel-socket PATH] [--audio-socket PATH] [--panel WxH[@PPI]] [--touch-rotate DEG] [--refresh HZ] [--glass-lead US] [--home-cores] [--adaptive-phase] [--no-frame-pace] [--frame-pace-depth N] [--no-swap-limit] [--serial SERIAL] [--sileo] [--tweaks] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... [--gpu-only PROGRAM]... "
+          "[--device-model MODEL] [--phone-display WxH@SCALE] [--dynamic-island activities|always] [--panel-port N] [--panel-socket PATH] [--audio-socket PATH] [--panel WxH[@PPI]] [--touch-rotate DEG] [--refresh HZ] [--glass-lead US] [--home-cores] [--adaptive-phase] [--no-frame-pace] [--frame-pace-depth N] [--no-swap-limit] [--no-compositor-first] [--serial SERIAL] [--sileo] [--tweaks] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... [--gpu-only PROGRAM]... "
           "[--bluetooth-socket PATH] [--carplay-bluetooth] [--carplay] [--casefold-volume PATH] "
           "[--scratch DIR] [--pacga-trap] [--rcv-spin US] [--battery-socket PATH] [--torch-socket PATH] [--wifi-socket PATH] "
           "[--gamepad SLOT VID PID FLAGS UUID NAME]... [--keyboard SLOT VID PID FLAGS UUID NAME]... [--mouse SLOT VID PID FLAGS UUID NAME]... "
@@ -243,6 +244,7 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--no-frame-pace")) iokit::g_frame_pace = false;
     else if (!strcmp(argv[i], "--frame-pace-depth") && i + 1 < argc)
       FramePace::deepest = std::clamp(atoi(argv[++i]), 0, static_cast<int>(FramePace::kDeepest));
+    else if (!strcmp(argv[i], "--no-compositor-first")) compositor_place::g_on = false;
     else if (!strcmp(argv[i], "--no-swap-limit")) iokit::g_swap_limit = false;
     else if (!strcmp(argv[i], "--gpu-record") && i + 1 < argc) gpu_record = argv[++i];
     else if (!strcmp(argv[i], "--gpu") && i + 1 < argc) gpu_host = argv[++i];

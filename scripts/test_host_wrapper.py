@@ -133,6 +133,7 @@ EXPECTED_HOST_ORDER = [
     "fseventsidtest",
     "vmfixedclaimtest",
     "qosnicetest",
+    "compositorplacetest",
     "stacklayouttest",
     "workqtest",
     "locktest",

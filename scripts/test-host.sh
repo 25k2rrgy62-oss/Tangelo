@@ -173,6 +173,7 @@ HOST_TESTS="
   fseventsidtest
   vmfixedclaimtest
   qosnicetest
+  compositorplacetest
   stacklayouttest
 "
 
@@ -375,6 +376,7 @@ if [ -x "$CXX" ]; then
   link_test keventactivetest tests/host/keventactivetest.cpp
   link_test fseventsidtest -Wl,--wrap=sendto tests/host/fseventsidtest.cpp "$OBJ/fsevents.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/darwin.o" "$OBJ/log.o"
   link_test qosnicetest    tests/host/qosnicetest.cpp
+  link_test compositorplacetest tests/host/compositorplacetest.cpp
   link_test stacklayouttest tests/host/stacklayouttest.cpp
   wait_pool
   rm -rf "$OBJ"
@@ -781,6 +783,10 @@ if [ "$TARGET" = local ] && [ ! -x build/host/fseventsidtest ]; then
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -Wl,--wrap=sendto tests/host/fseventsidtest.cpp kernel/fsevents.cpp kernel/shm.cpp kernel/counter.cpp kernel/darwin.cpp kernel/log.cpp \
     -o build/host/fseventsidtest
+fi
+if [ "$TARGET" = local ] && [ ! -x build/host/compositorplacetest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
+    tests/host/compositorplacetest.cpp -o build/host/compositorplacetest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/qosnicetest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \

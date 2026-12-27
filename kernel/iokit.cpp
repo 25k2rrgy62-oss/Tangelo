@@ -44,6 +44,8 @@
 #include "frame_phase.h"
 #include "gen/island_phones.inc"
 #include "gpu.h"
+#include "compositor_place.h"
+#include "cpu_topo.h"
 #include "home_cores.h"
 #include "hostlink.h"
 #include "iokit_package.h"
@@ -7287,6 +7289,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
             frame_thread = true;
             gpu::frame_thread(true);
           }
+          compositor_place::keep(cpu_topo::info().p_mask, frames_now_ms());
           if (log_on(Log::kMissing)) {
             // The whole state, as non-zero 32-bit words (to learn its layout).
             char line[1024];

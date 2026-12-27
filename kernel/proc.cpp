@@ -12,6 +12,7 @@
 #include "home_cores.h"
 #include "hostlink.h"
 #include "identity.h"
+#include "compositor_place.h"
 #include "launch_boost.h"
 #include "panel_clients.h"
 #include "iokit.h"
@@ -136,9 +137,11 @@ pid_t fork_guest(int32_t inherit_shm_child_pid = 0) {
   {
     auto placement = home_cores::before_clone();
     launch_boost::CloneGuard boost_guard;
+    compositor_place::CloneGuard compositor_guard;
     child = ::fork();
     saved_errno = errno;
     boost_guard.after_fork(child == 0);
+    compositor_guard.after_fork(child == 0);
   }
   vm::share_after_fork();
   vm::after_fork();
