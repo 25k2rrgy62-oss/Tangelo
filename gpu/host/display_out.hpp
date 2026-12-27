@@ -124,8 +124,10 @@ class DisplayOut {
   // layer again. `swap`, where nonzero, is the id of the swap the present is of: the frame the
   // present makes is the swap's, and take_shown tells of the swap once that frame is on the glass.
   // `not_before_ns`, where nonzero, is the time the screen is not to show that frame before
-  // (CLOCK_MONOTONIC), which goes to the app with it.
-  void note_presented(uint32_t swap, uint64_t not_before_ns = 0) {
+  // (CLOCK_MONOTONIC), which goes to the app with it. `since_ns`, where nonzero, is when the
+  // compositor gave the swap, for the log's time from there to the glass: one that says the same
+  // whichever way the frames go to the app.
+  void note_presented(uint32_t swap, uint64_t not_before_ns = 0, uint64_t since_ns = 0) {
     std::lock_guard<std::mutex> hold(lock_);
     ++presented_;
     if (hidden_) {
@@ -133,6 +135,7 @@ class DisplayOut {
       sync_gate_locked();
     }
     if (swap) presents_.posted(swap, mono_ns(), not_before_ns);
+    if (swap && since_ns) given_[at_given_++ % kGiven] = {swap, since_ns};
   }
 
   // The present of `swap` makes no frame (the device refused it).
@@ -471,6 +474,16 @@ class DisplayOut {
              "90th of 100", ages_.size(), ages_[ages_.size() / 2] / 1e6, ages_[(ages_.size() - 1) * 9 / 10] / 1e6);
         ages_.clear();
       }
+      if (!wholes_.empty()) {
+        std::sort(wholes_.begin(), wholes_.end());
+        std::sort(transits_.begin(), transits_.end());
+        say_("the display: %zu swaps were on the glass %.1f ms after iOS gave them at the median, %.1f at the 90th "
+             "of 100; of it %.1f ms after the picture was drawn (%zu told)",
+             wholes_.size(), wholes_[wholes_.size() / 2] / 1e6, wholes_[(wholes_.size() - 1) * 9 / 10] / 1e6,
+             transits_.empty() ? 0.0 : transits_[transits_.size() / 2] / 1e6, transits_.size());
+        wholes_.clear();
+        transits_.clear();
+      }
       reset_counts_locked(t);
     }
   }
@@ -735,6 +748,11 @@ class DisplayOut {
               const uint64_t age = sent && glass > sent && glass - sent <= UINT32_MAX ? glass - sent : 0;
               const uint64_t transit = ready_age && ready_age < age ? age - ready_age : 0;
               if (age && ages_.size() < kAges) ages_.push_back(static_cast<uint32_t>(age));
+              if (transit && transits_.size() < kAges) transits_.push_back(static_cast<uint32_t>(transit));
+              for (const Given& given : given_)
+                if (glass && given.swap == swap && glass > given.at_ns && glass - given.at_ns <= UINT32_MAX &&
+                    wholes_.size() < kAges)
+                  wholes_.push_back(static_cast<uint32_t>(glass - given.at_ns));
               if (timed) shown_locked({swap, glass, p.d, budget, (age << 32) | transit});
               else shown_locked({swap, 0, 0});
             }
@@ -851,6 +869,15 @@ class DisplayOut {
   uint64_t budget_ = 0;
   static constexpr size_t kAges = 256;
   std::vector<uint32_t> ages_;  // since the last count: from a picture's send to the glass, in ns
+  std::vector<uint32_t> wholes_;    // since the last count: from a swap's giving to the glass, in ns
+  std::vector<uint32_t> transits_;  // since the last count: from a picture's end on the GPU to the glass, in ns
+  struct Given {
+    uint32_t swap;
+    uint64_t at_ns;
+  };
+  static constexpr size_t kGiven = 32;
+  Given given_[kGiven] = {};  // the last swaps presented, and when the compositor gave them
+  size_t at_given_ = 0;
   bool tells_glass_times_ = false;  // the app says when a frame is on the glass ('IDPT')
   bool paces_frames_ = false;       // the app keeps a frame to the time sent ahead of it ('IDTM')
   bool retired_ = false;

@@ -6,8 +6,6 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "thread_times.hpp"
-
 class FrameTrace {
  public:
   enum Stage { Start, Ready, Locked, Posted, Notified, Returned, End, Count };
@@ -51,7 +49,7 @@ class FrameTrace {
   }
 
   uint64_t seqno = 0;  // control-ring present sequence; surface IDs can be reused
-  ThreadTimes stalled;  // this process's threads once the frame had waited long, empty where it did not
+  uint64_t stall = 0;  // what the log's looks at its long wait go by (log_looks.hpp), 0 where it had none
   const char* state = "none";  // none, pending (timed out), drawn, refused
 
  private:

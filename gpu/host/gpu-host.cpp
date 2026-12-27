@@ -107,6 +107,7 @@
 #include "gpu_perf.hpp"
 #include "gpu_work.hpp"
 #include "idle_surfaces.hpp"
+#include "log_looks.hpp"
 #include "peer_watch.hpp"
 #include "surface_writes.hpp"
 #include "queue_waiters.hpp"
@@ -770,12 +771,8 @@ class Host {
           frame->mark(FrameTrace::End);
           if (g_trace_frames || slow_frames.logs(frame->took(), record_now_ns()))
             frame->finish(static_cast<uint64_t>(result));
-          if (!frame->stalled.empty() && stall_lines.logs(SlowFrames::kSlowNs, record_now_ns())) {
-            ThreadTimes ended;
-            ended.look();
-            say("frame: seq=%llu stalled, since %d ms into its wait: %s", (unsigned long long)frame->seqno, kStallMs,
-                ended.since(frame->stalled).c_str());
-          }
+          if (frame->stall)
+            looks_.ended(frame->stall, frame->seqno, stall_lines.logs(SlowFrames::kSlowNs, record_now_ns()));
           if (g_verbose && result == gpulink::SwapResult::Released)
             swaps.note(start, ready, copied_at, end);
           break;
@@ -795,6 +792,7 @@ class Host {
           if (frame) {
             frame->mark(FrameTrace::Returned);
             frame->finish(static_cast<uint32_t>(rp.result));
+            looks_.ended(frame->stall, frame->seqno, false);
           }
           break;
         }
@@ -4104,34 +4102,16 @@ class Host {
       return kIOReturnUnsupported;
     // Before the device has the present: its frame may come to the image reader at once, and
     // while the layer is hidden that drops it.
-    display_out_->note_presented(swap, not_before_ns);
+    display_out_->note_presented(swap, not_before_ns, since_ns);
     const uint64_t seqno = stage.posted(post_present(surface, signal));
     auto pending = copies_.emplace(seqno, CopyState::kPending).first;
     const int drawn_ms = present_drawn_ms_ + render_ms;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(drawn_ms);
     const auto answered = [&] { return pending->second != CopyState::kPending; };
-    if (frame && drawn_ms > kStallMs && !copy_changed_.wait_for(hold, std::chrono::milliseconds(kStallMs), answered)) {
-      // The answer needs the lock, and must not wait for the look.
-      hold.unlock();
-      frame->stalled.look();
-      ThreadTimes before = frame->stalled;
-      hold.lock();
-      // Where the library's busiest thread is while the frame waits on: what the frame is held by
-      // where a thread here runs all through it. A few to a stall, and to a session.
-      for (int i = 0; i < kStallDumps && stall_dumps_ < kStallDumpsMost &&
-                      !copy_changed_.wait_for(hold, std::chrono::milliseconds(kStallDumpMs), answered);
-           ++i) {
-        hold.unlock();
-        ThreadTimes now;
-        now.look();
-        const int tid = now.busiest(before, kStallDumpMs * 1000000ull / 2);
-        if (tid) threads::dump(tid);
-        before = std::move(now);
-        hold.lock();
-        if (tid) ++stall_dumps_;
-      }
-    }
+    if (frame && drawn_ms > kStallMs && !copy_changed_.wait_for(hold, std::chrono::milliseconds(kStallMs), answered))
+      frame->stall = looks_.stalled(kStallMs);
     copy_changed_.wait_until(hold, deadline, answered);
+    if (frame) looks_.answered(frame->stall);
     const CopyState state = pending->second;
     const GpuWork::Span gpu = gpu_work_.take();
     if (frame) {
@@ -4456,11 +4436,10 @@ class Host {
   static constexpr uint64_t kSwapWaitMaxMs = 60000;  // the most of a swap's wait a present adds to it
   static constexpr int kHiddenPresentWaitMs = 100;  // paces backgrounded-app presents to ~10 Hz while bounding evented iOS surface bursts well below 1024 MiB surface RAM
   static constexpr int kStallMs = 60;  // a swap's wait from which the log says what the threads here did
-  static constexpr int kStallDumps = 3, kStallDumpMs = 12, kStallDumpsMost = 300;
-  int stall_dumps_ = 0;  // the times a stall's busiest thread wrote its frames, under present_lock_
   int present_drawn_ms_ = kPresentDrawnMs;  // how long a present waits for its picture
   std::atomic<uint64_t> presents_not_drawn_{0};
-  FrameHint frame_hint_{say, g_guest_work_hint, g_gpu_work_hint};
+  LogLooks looks_{say, threads::dump};
+  FrameHint frame_hint_{say, g_guest_work_hint, g_gpu_work_hint, &looks_};
   GpuWork gpu_work_;  // the GPU's part of each frame, for the hint and the slow frames' lines
   enum class CopyState : uint8_t { kPending, kDrawn, kRefused };
   std::atomic<uint64_t> hide_epoch_{0};  // advanced under present_lock_, sampled before waiting

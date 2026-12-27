@@ -11,6 +11,8 @@
 
 #include "../../gpu/host/frame_trace.hpp"
 #include "../../gpu/host/gpu_work.hpp"
+#include "../../gpu/host/log_looks.hpp"
+#include "../../gpu/host/thread_times.hpp"
 #include "../../kernel/gpu_link.h"
 
 static uint64_t tick;
@@ -200,6 +202,32 @@ int main() {
     check(!own.empty(), "this process's own threads are read");
     const int removed = system(("rm -r " + tasks).c_str());
     check(removed == 0, "the directory is gone");
+  }
+  {
+    // The log's looks, on their own thread: a line for iOS's threads and one for the host's from
+    // the second on, one for a stall that is to be logged, and none for one that is not.
+    lines.clear();
+    {
+      LogLooks looks(say, [](int) {});
+      const auto settle = [] { usleep(100000); };
+      const std::vector<int32_t> self{static_cast<int32_t>(getpid())};
+      looks.second(self, self);
+      settle();
+      looks.second(self, self);
+      settle();
+      const uint64_t first = looks.stalled(60);
+      check(first != 0 && looks.stalled(60) == 0, "one stall is watched at a time");
+      looks.answered(first);
+      looks.ended(first, 7, true);
+      settle();
+      const uint64_t quiet = looks.stalled(60);
+      check(quiet != 0, "a stall after one that ended is watched");
+      looks.ended(quiet, 8, false);
+      settle();
+      check(looks.stalled(60) != 0, "a stall is watched as the looks end");
+    }
+    check(lines.size() == 3, "two lines of a second, one of a stall");
+    check(lines.size() == 3 && lines[2].find("seq=7 stalled, since 60 ms") != std::string::npos, "the stall's own line");
   }
   return failures ? 1 : 0;
 }

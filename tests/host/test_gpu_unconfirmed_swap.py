@@ -159,7 +159,7 @@ struct Out{
  bool showing(){return visible;}
  bool wait_until_showing(std::chrono::milliseconds){visible=true;return true;}
  uint64_t display_period_ns(){return 8333333;}
- void note_presented(uint32_t swap,uint64_t target){assert(swap==17 && target==123456);++shows;}
+ void note_presented(uint32_t swap,uint64_t target,uint64_t=0){assert(swap==17 && target==123456);++shows;}
 };
 int64_t display_clamp_period_ns(int64_t a,uint64_t){return a;}
 struct RgfxPresentSurfaceWait;
