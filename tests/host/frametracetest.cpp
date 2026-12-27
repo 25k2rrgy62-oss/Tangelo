@@ -3,8 +3,11 @@
 // Display request failures must retain their identity without inventing later stages.
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
+
+#include <sys/stat.h>
 
 #include "../../gpu/host/frame_trace.hpp"
 #include "../../gpu/host/gpu_work.hpp"
@@ -153,6 +156,36 @@ int main() {
     FrameTrace trace(say, now, "swap", 1, 990);
     trace.finish(5);
     check(lines.back().find(" gpu=0 longest=0,0 -") != std::string::npos, "a frame the GPU ran nothing for says so");
+  }
+  {
+    // Two looks at a process of three threads, one of them made between them.
+    char dir[] = "/tmp/threadtimesXXXXXX";
+    check(mkdtemp(dir) != nullptr, "a directory for the threads");
+    const std::string tasks = dir;
+    auto task = [&](const char* tid, const char* name, int faults, const char* times) {
+      mkdir((tasks + "/" + tid).c_str(), 0700);
+      FILE* f = fopen((tasks + "/" + tid + "/stat").c_str(), "w");
+      fprintf(f, "%s (%s) S 1 1 1 0 -1 4194304 50 0 %d 0 7 3 0 0 20 0 1 0 5 6 7", tid, name, faults);
+      fclose(f);
+      f = fopen((tasks + "/" + tid + "/schedstat").c_str(), "w");
+      fputs(times, f);
+      fclose(f);
+    };
+    ThreadTimes before, after;
+    check(before.empty(), "no look, no threads");
+    task("11", "a (b) c", 4, "5000000 1000000 9");
+    task("12", "idle", 2, "9000000 0 9");
+    before.look(dir);
+    task("11", "a (b) c", 7, "45000000 3000000 9");
+    task("13", "new", 5, "8000000 90000000 9");
+    after.look(dir);
+    const std::string since = after.since(before);
+    check(since == "8 faults, new ran 8 waited 90, a (b) c ran 40 waited 2", since.c_str());
+    ThreadTimes own;
+    own.look();
+    check(!own.empty(), "this process's own threads are read");
+    const int removed = system(("rm -r " + tasks).c_str());
+    check(removed == 0, "the directory is gone");
   }
   return failures ? 1 : 0;
 }

@@ -263,6 +263,11 @@ clock, and whose it was. Where a frame waits long between Posted and Notified, a
 fills the wait says the GPU was slow; a short one, that the work reached it late (a pipeline
 still being made, a command buffer another waits for).
 
+A swap whose picture took 60 ms or more has a second line, `frame: seq=N stalled`, at most four
+a second: what this process's threads did from then until it was drawn, the six that ran or
+waited for a CPU the most, in ms, and all of its page faults that read memory back (from swap,
+or a file). None of them busy says that iOS had not given the work yet.
+
 The seven `ns` values use CLOCK_MONOTONIC, in this order:
 
 1. Request handling started, after validation and placement for its thread.

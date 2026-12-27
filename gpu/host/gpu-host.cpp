@@ -604,7 +604,7 @@ class Host {
   void serve(int fd) {
     bool display = false;
     SwapTimes swaps;
-    SlowFrames slow_frames;
+    SlowFrames slow_frames, stall_lines;
     Client* client = nullptr;
     auto peer = peers_.add(fd);
     std::vector<uint8_t> packet(sizeof(gpulink::Request) + gpulink::kStructMax);
@@ -758,6 +758,12 @@ class Host {
           frame->mark(FrameTrace::End);
           if (g_trace_frames || slow_frames.logs(frame->took(), record_now_ns()))
             frame->finish(static_cast<uint64_t>(result));
+          if (!frame->stalled.empty() && stall_lines.logs(SlowFrames::kSlowNs, record_now_ns())) {
+            ThreadTimes ended;
+            ended.look();
+            say("frame: seq=%llu stalled, since %d ms into its wait: %s", (unsigned long long)frame->seqno, kStallMs,
+                ended.since(frame->stalled).c_str());
+          }
           if (g_verbose && result == gpulink::SwapResult::Released)
             swaps.note(start, ready, copied_at, end);
           break;
@@ -4095,8 +4101,15 @@ class Host {
     const uint64_t seqno = stage.posted(post_present(surface, signal));
     auto pending = copies_.emplace(seqno, CopyState::kPending).first;
     const int drawn_ms = present_drawn_ms_ + render_ms;
-    copy_changed_.wait_for(hold, std::chrono::milliseconds(drawn_ms),
-                           [&] { return pending->second != CopyState::kPending; });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(drawn_ms);
+    const auto answered = [&] { return pending->second != CopyState::kPending; };
+    if (frame && drawn_ms > kStallMs && !copy_changed_.wait_for(hold, std::chrono::milliseconds(kStallMs), answered)) {
+      // The answer needs the lock, and must not wait for the look.
+      hold.unlock();
+      frame->stalled.look();
+      hold.lock();
+    }
+    copy_changed_.wait_until(hold, deadline, answered);
     const CopyState state = pending->second;
     const GpuWork::Span gpu = gpu_work_.take();
     if (frame) {
@@ -4420,6 +4433,7 @@ class Host {
   static constexpr uint32_t kPresentCopied = 0x49444350;  // IDCP, CompleteAnswer::android_copy_notice
   static constexpr uint64_t kSwapWaitMaxMs = 60000;  // the most of a swap's wait a present adds to it
   static constexpr int kHiddenPresentWaitMs = 100;  // paces backgrounded-app presents to ~10 Hz while bounding evented iOS surface bursts well below 1024 MiB surface RAM
+  static constexpr int kStallMs = 60;  // a swap's wait from which the log says what the threads here did
   int present_drawn_ms_ = kPresentDrawnMs;  // how long a present waits for its picture
   std::atomic<uint64_t> presents_not_drawn_{0};
   FrameHint frame_hint_{say, g_guest_work_hint, g_gpu_work_hint};
