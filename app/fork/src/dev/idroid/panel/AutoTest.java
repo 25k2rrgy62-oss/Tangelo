@@ -4,6 +4,8 @@ package dev.idroid.panel;
 
 import android.app.Activity;
 import android.graphics.RectF;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.InputDevice;
@@ -53,6 +55,7 @@ final class AutoTest {
     private static final String[] SCROLLED = {"Preferences", "weather", "AppStore", "stocks", "mobilecal", "tips"};
 
     private static AutoTest running;  // main thread
+    private static int offers;        // main thread: the latest is the one that asks
     private static boolean sending;   // main thread: the touch under way is the test's own
 
     private final MainActivity activity;
@@ -73,11 +76,23 @@ final class AutoTest {
         inbox = new InstallJobs(home).inbox;
     }
 
-    /** Asks, and begins. Main thread. */
+    /**
+     * Asks, and begins. Main thread. The settings, where it is started, had the panel off the
+     * screen, and its link to iOS with it: the link has a moment to be there again.
+     */
     static void offer(MainActivity activity, PanelView panel) {
-        if (running != null) return;
-        if (panel == null || !panel.showsIos() || !HomeReady.isSince(activity, 20_000)) {
-            say(activity, "iOS is not ready", "Wait until the Home Screen has been there for a little, then start the test again.", null);
+        if (panel != null) offer(activity, panel, ++offers, SystemClock.elapsedRealtime() + 15_000);
+    }
+
+    private static void offer(MainActivity activity, PanelView panel, int mine, long until) {
+        if (running != null || mine != offers || activity.isFinishing() || activity.isDestroyed()) return;
+        boolean shown = panel.showsIos();
+        if (!shown || !HomeReady.isSince(activity, 20_000)) {
+            if (SystemClock.elapsedRealtime() < until)
+                new Handler(Looper.getMainLooper()).postDelayed(() -> offer(activity, panel, mine, until), 250);
+            else
+                say(activity, "iOS is not ready", (shown ? "Its Home Screen has not said that it is there."
+                        : "Its screen is not connected.") + " Wait a little, then start the test again.", null);
             return;
         }
         Dialogs.builder(activity).setTitle("Automatic test")
