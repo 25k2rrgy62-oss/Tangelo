@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -13,6 +14,7 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -874,6 +876,35 @@ bool can_send_one_way_locked(gpulink::Op op, uint32_t selector, std::span<const 
   }
 }
 
+// The host answers a block's release once every command buffer on the context's queue rings has
+// run, and one whose queue sleeps runs when its doorbell comes. A doorbell waiting here for the
+// ordered connection behind that release would never come, so it goes by another connection
+// after this long: its buffer is on the ring already, so the device may hear of it early.
+constexpr int64_t kDoorbellPatienceNs = 1000000;
+
+// A block larger than this is given back while the caller waits (gpu-host's kDeferredBlock),
+// which is no wait to hold the ordered connection for.
+constexpr uint64_t kReleaseWaits = 4ull << 20;
+
+// The ordered connection's turn for a call. False, with no lock held, for a doorbell that has
+// waited long enough: it goes by a connection of its own.
+bool take_order(std::unique_lock<std::mutex>& order, bool doorbell) {
+  if (!doorbell) {
+    order.lock();
+    return true;
+  }
+  timespec until;
+  clock_gettime(CLOCK_MONOTONIC, &until);
+  until.tv_nsec += kDoorbellPatienceNs;
+  if (until.tv_nsec >= 1000000000) {
+    until.tv_nsec -= 1000000000;
+    ++until.tv_sec;
+  }
+  if (pthread_mutex_clocklock(order.mutex()->native_handle(), CLOCK_MONOTONIC, &until)) return false;
+  order = std::unique_lock<std::mutex>(*order.mutex(), std::adopt_lock);
+  return true;
+}
+
 // Ensures all pending one-way packets on g_ordered_fd have been processed by gpu-host before
 // a long-blocking call runs on a separate pooled connection.
 bool drain_ordered(bool require_open) {
@@ -1086,12 +1117,14 @@ int32_t host_method(uint32_t selector, std::span<const uint64_t> in, const std::
     iosurface::registration_done(static_cast<uint32_t>(in[4]), client);
     return result;
   }
+  bool release_waits = false;
   if (selector == kRgfxSelFree && in.size() == 1) {
     // The block leaves the process before the host learns of its release.
     std::lock_guard<std::mutex> hold(g_lock);
     if (require_open && g_opens == 0) return kIOReturnNotOpen;
     auto it = g_blocks.find(in[0]);
     if (it != g_blocks.end()) {
+      release_waits = it->second > kReleaseWaits;
       if (g_window) {
         mmap(reinterpret_cast<void*>(g_window + it->first), it->second, PROT_NONE,
              MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
@@ -1110,8 +1143,11 @@ int32_t host_method(uint32_t selector, std::span<const uint64_t> in, const std::
   rq.struct_out_max = struct_out_max;
   for (size_t i = 0; i < in.size(); ++i) rq.in[i] = in[i];
 
-  const bool pooled =
-      selector == kRgfxSelWaitCompletions || is_long_blocking_call(op, selector, struct_in);
+  // A queue's doorbell: early is as good as in order.
+  const bool doorbell = op == gpulink::kMethod && selector == kRgfxSelDoorbell && in.size() == 1 &&
+                        in[0] != kRgfxControlRingId;
+  const bool pooled = selector == kRgfxSelWaitCompletions || release_waits ||
+                      is_long_blocking_call(op, selector, struct_in);
   uint32_t generation = 0;
   uint64_t owner = 0;
   gpulink::Reply rp{};
@@ -1119,8 +1155,8 @@ int32_t host_method(uint32_t selector, std::span<const uint64_t> in, const std::
   bool submitted = false;
   bool answered = false;
 
-  if (!pooled) {
-    std::lock_guard<std::mutex> order(g_ordered_lock);
+  std::unique_lock<std::mutex> order(g_ordered_lock, std::defer_lock);
+  if (!pooled && take_order(order, doorbell)) {
     bool one_way = false;
     bool have_give_target = false;
     uint32_t give_gen = 0;
@@ -1171,8 +1207,9 @@ int32_t host_method(uint32_t selector, std::span<const uint64_t> in, const std::
     if (unconfirmed && submitted && (!answered || rp.result == kIOReturnAborted))
       *unconfirmed = owner;
     give_ordered(fd, rpc, generation, answered);
+    order.unlock();
   } else {
-    if (selector != kRgfxSelWaitCompletions && !drain_ordered(require_open)) {
+    if (selector != kRgfxSelWaitCompletions && !doorbell && !drain_ordered(require_open)) {
       std::lock_guard<std::mutex> hold(g_lock);
       return (require_open && g_opens == 0) ? kIOReturnNotOpen : kIOReturnAborted;
     }

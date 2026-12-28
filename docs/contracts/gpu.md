@@ -57,6 +57,14 @@ is built and is tested: [gpu/README.md](../../gpu/README.md).
   `kEventImport`, and shader/pipeline compilation `Submit`s) use separate pooled connections
   and drain pending one-way packets on the ordered connection first via a synchronous
   `Features` (selector `3`) barrier.
+
+  A block's release (`Free`, selector `0x102`) is answered once the command buffers published
+  on its context's queue rings have run, so nothing that starts one may wait behind it. The
+  release of a block over 4 MiB, which the host answers only then, takes a pooled connection
+  (after the barrier). A `Doorbell` that finds the ordered connection taken for 1 ms goes by a
+  pooled one as a `kMethod`, with no barrier: a queue looks at its ring, so an early doorbell
+  is as good as one in its order. The host rings a context's queues itself while a release of
+  it is late.
 - **G3. The device is described before it is opened.** `kHello` returns a device record
   that the bundle is answered from. `--gpu-record FILE` answers from a stored record with
   no host: a device object, nothing drawn (`gpu/record/`).

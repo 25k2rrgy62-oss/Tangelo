@@ -28,14 +28,16 @@ HARNESS = r'''
 #include <thread>
 #include <vector>
 
+struct Queue { struct { uint64_t submit_offset; } create; };
 struct Client {
   unsigned calls = 0;
   bool closed = false;
   unsigned context = 1;
   std::condition_variable wakes_changed;
+  std::vector<Queue> queues;
 };
 struct RgfxBlockRelease { uint64_t offset, size; };
-constexpr int RGFX_EVT_COMPLETE = 1, RGFX_STATUS_OK = 0;
+constexpr int RGFX_REG_DOORBELL = 0, RGFX_EVT_COMPLETE = 1, RGFX_STATUS_OK = 0;
 struct Host {
   struct Waiter { bool done = false; };
   std::map<uint64_t, Waiter> waiters_;
@@ -52,11 +54,19 @@ struct Host {
     return posted;
   }
   template <typename Gone>
-  void await_control(uint64_t seqno, std::vector<uint8_t>*, std::nullptr_t, Gone) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(275));
+  void await_control(uint64_t seqno, std::vector<uint8_t>*, std::nullptr_t, Gone gone) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    gone();
+    std::this_thread::sleep_for(std::chrono::milliseconds(75));
     answered = seqno;
   }
   bool present_none(const char*, uint64_t) { return false; }
+  std::vector<uint32_t> rung;
+  void write_reg(int, uint32_t word) {
+    assert(lock_.try_lock());  // the device's own threads may want it
+    lock_.unlock();
+    rung.push_back(word);
+  }
   void say(const char*, ...) { assert(false); }
   int status_of(const std::vector<uint8_t>&) { return RGFX_STATUS_OK; }
   void zero_block(uint64_t offset, uint64_t) {
@@ -156,7 +166,18 @@ void closing_client() {
   }
 }
 
+// A release waits for the command buffers on its context's rings. While it is late, every queue
+// is rung, whatever became of the doorbell the guest sent.
+void late_release_rings_queues() {
+  Host h;
+  Client c;
+  c.queues = {{{0x100}}, {{0x300}}};
+  h.finish_return({&c, ++h.posted, 25 * block, 2 * block});
+  assert((h.rung == std::vector<uint32_t>{0x100, 0x300}));
+}
+
 int main() {
+  late_release_rings_queues();
   delayed_coalescing();
   first_fit_order();
   closing_client();

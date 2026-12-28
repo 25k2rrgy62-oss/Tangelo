@@ -1905,10 +1905,24 @@ class Host {
     return spare >= align - 1 && spare - (align - 1) >= returns_.size() * kDeferredBlock;
   }
 
+  // Rings every queue of a context whose block's release is late: the release waits for the
+  // command buffers on the rings, and one whose doorbell is held up would hold it for good. A
+  // queue with nothing to do looks at its ring and sleeps again. No lock is held.
+  void ring_queues(const Client& c) {
+    std::vector<uint32_t> words;
+    {
+      std::lock_guard<std::mutex> hold(lock_);
+      for (const Queue& q : c.queues)
+        if (q.create.submit_offset <= UINT32_MAX) words.push_back(static_cast<uint32_t>(q.create.submit_offset));
+    }
+    for (uint32_t word : words) write_reg(RGFX_REG_DOORBELL, word);
+  }
+
   void finish_return(const BlockReturn& block) {
     std::vector<uint8_t> reply;
     bool asked = false;
     await_control(block.seqno, &reply, nullptr, [&] {
+      ring_queues(*block.owner);
       if (!asked) asked = present_none("a block's release waits", block.offset);
       return false;
     });
@@ -1974,7 +1988,9 @@ class Host {
             return i < returns_count_;
           })) {
         const uint64_t offset = returns_[0].offset;
+        const Client& owner = *returns_[0].owner;  // pinned by its call until the reply
         hold.unlock();
+        ring_queues(owner);
         present_none("a block's release waits", offset);
         hold.lock();
         continue;
