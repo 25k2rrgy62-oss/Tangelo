@@ -52,7 +52,9 @@ final class AutoTest {
         "compass", "measure", "Magnifier", "Fitness", "freeform", "journal", "Passwords", "Preview", "games",
         "MobileStore", "Bridge",
     };
-    private static final String[] SCROLLED = {"Preferences", "weather", "AppStore", "stocks", "mobilecal", "tips"};
+    // Those with a page to scroll whatever Apple's servers answer: the App Store's and Stocks' are not
+    // there in every run, and a run without them is not the same use of iOS.
+    private static final String[] SCROLLED = {"Preferences", "weather", "mobilecal", "tips"};
 
     private static AutoTest running;  // main thread
     private static int offers;        // main thread: the latest is the one that asks

@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The automatic test's sums (app/fork/src, Seen.java), and what its two sides say to each other."""
 
-import os
 import re
 import shutil
 import subprocess
@@ -54,14 +53,19 @@ class AutoTest(unittest.TestCase):
             self.assertIn(f'"{word}"', app)
             self.assertIn(f'@"{word}"', guest)
 
-    def test_only_in_its_build(self):
-        for version, there in (("2.0.0-beta.12-autotest", True), ("2.0.0-beta.12", False), ("2.0.0", False)):
-            with self.subTest(version), tempfile.TemporaryDirectory() as d:
-                subprocess.run(["python3", str(ROOT / "scripts/stage-fork.py"), f"{d}/app"], check=True, timeout=60,
-                               env={**os.environ, "VERSION_NAME": version})
-                java = Path(d) / "app/src/dev/idroid/panel"
-                self.assertEqual(there, (java / "AutoTest.java").exists())
-                self.assertEqual(there, any("AutoTest" in f.read_text(encoding="utf-8") for f in java.glob("*.java")))
+    def test_in_every_build(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["python3", str(ROOT / "scripts/stage-fork.py"), f"{d}/app"], check=True, timeout=60)
+            java = Path(d) / "app/src/dev/idroid/panel"
+            for name in ("MainActivity", "SettingsActivity", "LogShare"):
+                self.assertIn("AutoTest.", (java / f"{name}.java").read_text(encoding="utf-8"))
+
+    def test_the_last_graphics_log_stays(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["python3", str(ROOT / "scripts/stage-fork.py"), f"{d}/app"], check=True, timeout=60)
+            java = Path(d) / "app/src/dev/idroid/panel"
+            for name in ("Gpu", "LogShare"):
+                self.assertIn('"gpu-host.previous.log"', (java / f"{name}.java").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

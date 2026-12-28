@@ -8,12 +8,8 @@
 app/ stays as it is upstream. Each change below says how often it applies: a different count
 means that upstream changed the place, and the build stops rather than make an app that is
 half iDroid, or that asks for a provider's name iDroid already has.
-
-The automatic test is only in the build of a beta that VERSION_NAME names after it
-("2.0.0-beta.12-autotest").
 """
 import json
-import os
 import re
 import shutil
 import sys
@@ -149,17 +145,17 @@ def main():
            """        return Long.compare(beta(a), beta(b));
     }
 
-    /** The N of "2.0.0-beta.N" and "2.0.0-beta.N-autotest", and past them all for no beta. */
+    /** The N of "2.0.0-beta.N", and past them all for no beta. */
     private static long beta(String version) {
         String mark = "-beta.";
         int at = version == null ? -1 : version.indexOf(mark);
-        String n = at < 0 ? "" : version.substring(at + mark.length()).replace("-autotest", "");
+        String n = at < 0 ? "" : version.substring(at + mark.length());
         return n.matches("[0-9]{1,18}") ? Long.parseLong(n) : Long.MAX_VALUE;
     }
 
     private static String release(String version) {
 """)
-    change(settings, 1, r"(?<=return UpdateCheck\.currentVersion\(this\));", '.replace("-beta.", " beta ").replace("-autotest", " (automatic test)");')
+    change(settings, 1, r"(?<=return UpdateCheck\.currentVersion\(this\));", '.replace("-beta.", " beta ");')
 
     # The heat log (app/fork/src), for as long as the panel is on the screen.
     main = out / f"{JAVA}MainActivity.java"
@@ -168,22 +164,21 @@ def main():
     change(out / f"{JAVA}LogShare.java", 1, r'(?<=LOGS = \{"ikernel\.log", "gpu-host\.log", )', "HeatLog.NAME, ")
 
     # The automatic test (app/fork/src): its row under Help, its start, the touch that stops it and
-    # its log. No other build has any of it.
-    if os.environ.get("VERSION_NAME", "").endswith("-autotest"):
-        change(settings, 1, r"(?<=getString\(R\.string\.logs_text_detail\), v -> previewLogs\(\)\);\n)",
-               """        if (current == Device.PHONE)
+    # its log.
+    change(settings, 1, r"(?<=getString\(R\.string\.logs_text_detail\), v -> previewLogs\(\)\);\n)",
+           """        if (current == Device.PHONE)
             row(g, "Automatic test", "Opens apps and scrolls by itself, and measures it", v ->
                     startActivity(new android.content.Intent(this, MainActivity.class).setAction(AutoTest.ACTION)
                             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                                     | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
                                     | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)));
 """)
-        change(main, 1, r"(?<=    private void handleQuickActions\(android\.content\.Intent intent\) \{\n)",
-               "        if (AutoTest.ACTION.equals(intent.getAction())) AutoTest.offer(this, panel);\n")
-        change(main, 1, r"(?<=    public boolean dispatchTouchEvent\(android\.view\.MotionEvent e\) \{\n)",
-               "        if (AutoTest.touched(e)) return true;\n")
-        change(out / f"{JAVA}PanelView.java", 1, r"(?=    /\*\* iOS is on the panel, to take a back gesture\. \*/\n)",
-               """    /** Where iOS's screen is in this view. */
+    change(main, 1, r"(?<=    private void handleQuickActions\(android\.content\.Intent intent\) \{\n)",
+           "        if (AutoTest.ACTION.equals(intent.getAction())) AutoTest.offer(this, panel);\n")
+    change(main, 1, r"(?<=    public boolean dispatchTouchEvent\(android\.view\.MotionEvent e\) \{\n)",
+           "        if (AutoTest.touched(e)) return true;\n")
+    change(out / f"{JAVA}PanelView.java", 1, r"(?=    /\*\* iOS is on the panel, to take a back gesture\. \*/\n)",
+           """    /** Where iOS's screen is in this view. */
     RectF iosScreen() {
         synchronized (lock) {
             return new RectF(screen);
@@ -191,11 +186,14 @@ def main():
     }
 
 """)
-        change(main, 1, r"(?<=        HeatLog\.stop\(\);\n)", "        AutoTest.left();\n")
-        change(out / f"{JAVA}LogShare.java", 1, r"(?<=HeatLog\.NAME, )", "AutoTest.NAME, ")
-    else:
-        for java in ("AutoTest", "Seen"):
-            (out / f"{JAVA}{java}.java").unlink()
+    change(main, 1, r"(?<=        HeatLog\.stop\(\);\n)", "        AutoTest.left();\n")
+    change(out / f"{JAVA}LogShare.java", 1, r"(?<=HeatLog\.NAME, )", "AutoTest.NAME, ")
+
+    # The graphics log of the start before stays, as ikernel.log's end does: what froze is in the
+    # log that a relaunch would clear.
+    change(out / f"{JAVA}Gpu.java", 1, r"            log\.delete\(\);\n",
+           '            if (!log.renameTo(new File(home, "gpu-host.previous.log"))) log.delete();\n')
+    change(out / f"{JAVA}LogShare.java", 1, r'(?<=LOGS = \{"ikernel\.log", "gpu-host\.log", )', '"gpu-host.previous.log", ')
 
     # The fork's boot animation goes on for as long as iOS is not there; upstream's stops.
     panel = out / f"{JAVA}PanelView.java"
