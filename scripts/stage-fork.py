@@ -99,6 +99,18 @@ def main():
            '                if ("HTTP 404".equals(e.getMessage())) return null;\n'
            '                throw e;\n'
            '            }')
+    # "Update" gets the release and installs it, with no browser (app/fork/src, SelfUpdate).
+    change(out / f"{JAVA}UpdateCheck.java", 2, r"(?<!static void )open\(a, r\.download\)", "SelfUpdate.start(a, r)")
+    change(out / f"{JAVA}UpdateCheck.java", 2, r"R\.string\.update_download", '"Update"')
+    change(manifest, 1, r"(?=    <uses-permission android:name=\"android\.permission\.INTERNET\" />\n)",
+           '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n')
+    change(manifest, 1, r"(?=    </application>)", f'''        <!-- The update that was got, to Android's installer (SelfUpdate). -->
+        <provider
+            android:name=".UpdateProvider"
+            android:authorities="{app_id}.update"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+''')
     settings = out / f"{JAVA}SettingsActivity.java"
     change(settings, 1, r'(?<=label\(head, ")iDroid(?=")', name)
     # No website of its own: the source is its page. The row goes, and what the search has of it.
