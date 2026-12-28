@@ -26,3 +26,8 @@ offers it. Other pushes to `main` are built and not released. A run of the APK w
 by hand, once the version is out, goes on the pre-release `tangelo-beta`, which the app's settings
 offer where beta builds are turned on. One of another branch, by hand (Actions, APK, Run workflow), is
 a test: its APK is with the run and nothing is released.
+
+## Before each version
+
+Look for new commits in iDroid (`git fetch https://github.com/tiann/iDroid.git main`), read them, and
+merge them before a beta or a release is built, without those that are only for other phones.
