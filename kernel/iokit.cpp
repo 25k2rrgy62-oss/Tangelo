@@ -893,18 +893,24 @@ void add_virtual_services() {
     v.s = s;
     return v;
   };
+  auto service = [&](const char* cls, const char* base = nullptr) -> Node& {
+    Node n;
+    n.name = n.cls = cls;
+    n.chain = {cls, "IOService", "IORegistryEntry", "OSObject"};
+    if (base) n.chain.insert(n.chain.begin() + 1, base);
+    n.props.dict.emplace_back("IOClass", str(cls));
+    publish(std::move(n));
+    return g_nodes.back();
+  };
+  // Where a phone's factory calibration is read from. MobileGestalt asks it for the values it has
+  // from nowhere else, and waits five seconds for the service to be published where there is none:
+  // at each boot backboardd waited so for its display's brightness, and SpringBoard for backboardd.
+  // Without the data (AppleDiagnosticDataSysCfg) the answer is at once that there is no value, as
+  // it was after the wait. A Mac's registry says so in its device tree (tools/fwprep/macos.go).
+  if (!identity::mac()) service("AppleDiagnosticDataAccessReadOnly");
   if (bluetooth::socket_path) {
     // iPhone14,7 / 24B156 service matches and HWIdentifiers reported in
     // tiann/iDroid#1684. The firmware selects its own radio image.
-    auto service = [&](const char* cls, const char* base = nullptr) -> Node& {
-      Node n;
-      n.name = n.cls = cls;
-      n.chain = {cls, "IOService", "IORegistryEntry", "OSObject"};
-      if (base) n.chain.insert(n.chain.begin() + 1, base);
-      n.props.dict.emplace_back("IOClass", str(cls));
-      publish(std::move(n));
-      return g_nodes.back();
-    };
     Value chip, ids;
     chip.t = Value::kNumber;
     chip.num = 0x4387;
@@ -3583,6 +3589,8 @@ struct CursorImage {
   }
 };
 CursorImage g_cursor_image;
+std::mutex g_color_matrix_lock;
+uint64_t g_color_matrix_gen = 0;
 
 void update_cursor_layer(const std::string& inband, uint32_t sid, size_t delta) {
   const uint32_t panel_w = static_cast<uint32_t>(kPanelWidth);
@@ -3655,6 +3663,8 @@ void reset_after_fork() {
   new (&g_swaps) std::deque<Swap>();
   g_swaps_pid = 0;
   new (&g_cursor_image) CursorImage();
+  new (&g_color_matrix_lock) std::mutex();
+  g_color_matrix_gen = 0;
   // (Its surfaces are the parent's: the child makes its own, should it show swaps.)
   new (&g_composer) Composer();
   // Held, perhaps, by the parent's panel link and button threads, which are not here.
@@ -7512,7 +7522,13 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
             memcpy(&v, inband.data() + 8 * i, 8);
             m[i] = static_cast<float>(static_cast<double>(v) / 4294967296.0);
           }
-          hostlink::color_matrix(m);
+          uint64_t gen = 0;
+          {
+            std::lock_guard<std::mutex> hold(g_color_matrix_lock);
+            hostlink::color_matrix(m);
+            gen = ++g_color_matrix_gen;
+          }
+          gpu::color_matrix(m, gen);
         } else if (selector == 18 && scalar_out >= 1) {  // IsMainDisplay
           // The virtual framebuffer drives the sole built-in panel.
           oscal[0] = 1;

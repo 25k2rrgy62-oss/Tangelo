@@ -147,6 +147,11 @@ enum Op : uint32_t {
   // then serves kMethod / kMethodNoReply records from that mapping while keeping the socket
   // open for peer-disconnect detection. Only sent when kOpen advertised kOpenShmRpc.
   kAttachShmRpc = 22,
+  // Sets the display's 3x3 linear-RGB colour matrix (IOMobileFramebufferSetMatrix, nine floats
+  // row-major as uint32_t bit patterns in in[0..8]). Applied by the host's display presenter on
+  // linear RGB when the display backend defers colour to the GPU layer (kDisplayDefersColor).
+  // Older hosts return kIOReturnUnsupported. Of no client.
+  kDisplayColor = 24,
 };
 inline constexpr uint64_t kOpenOneWay = 1u;
 inline constexpr uint64_t kOpenShmRpc = 2u;
