@@ -27,8 +27,10 @@ offers it. Other pushes to `main` are built and not released. A run of the APK w
 by hand, once the version is out, goes on the pre-release `tangelo-beta`, which the app's settings
 offer where beta builds are turned on. One of another branch, by hand (Actions, APK, Run workflow), is
 a test: its APK is with the run and nothing is released, unless `publish_beta` is ticked, which puts
-it on `tangelo-beta` too, with `beta-notes.md` above its notes where that names its version. Until `version` is out it is a beta of it,
-"2.0.0-beta.9": raise `beta` for each one that is handed out, and set it to 1 with a new `version`.
+it on `tangelo-beta` too, with `beta-notes.md` above its notes where that names its version.
+
+Until `version` is out, such a build is a beta of it, "2.0.0-beta.9": raise `beta` for each one that
+is handed out, and set it to 1 with a new `version`.
 
 ## Before each version
 
