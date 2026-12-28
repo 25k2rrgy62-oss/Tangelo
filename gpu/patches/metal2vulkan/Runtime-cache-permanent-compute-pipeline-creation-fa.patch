@@ -26,7 +26,7 @@ Signed-off-by: Claude <noreply@anthropic.com>
  4 files changed, 144 insertions(+), 20 deletions(-)
 
 diff --git a/crates/metal2vulkan-runtime/src/pipeline.rs b/crates/metal2vulkan-runtime/src/pipeline.rs
-index 6714112110fda6beb4639ccf56f4b573e3890133..fb26c628204e91b4c1159c0afeb1697ce5f62b56 100644
+index c383aea7700c4baa52da480ff3c1d4ffed6050aa..0bd4a8c15bfed8532bb6f02c3f13b2be610d674f 100644
 --- a/crates/metal2vulkan-runtime/src/pipeline.rs
 +++ b/crates/metal2vulkan-runtime/src/pipeline.rs
 @@ -67,6 +67,7 @@ use crate::error::{Error, Gap, IndirectCommandsKind, KernelInputKind, Refusal};
@@ -127,7 +127,7 @@ index 6714112110fda6beb4639ccf56f4b573e3890133..fb26c628204e91b4c1159c0afeb1697c
          drop(more);
          let ended = host_time();
          let (waits, first_wait) = making.map_or((0, 0), |making| (making.waits, making.first_wait));
-@@ -2735,9 +2769,10 @@ impl ComputePipelineState {
+@@ -2741,9 +2775,10 @@ impl ComputePipelineState {
      /// Err: [`Error::Vulkan`] where the driver's create failed, which Metal would have answered
      /// at the creation (Vulkan lets it fail for exhausted host or device memory, or with
      /// `VK_ERROR_UNKNOWN` or `VK_ERROR_VALIDATION_FAILED`), counted in
@@ -141,7 +141,7 @@ index 6714112110fda6beb4639ccf56f4b573e3890133..fb26c628204e91b4c1159c0afeb1697c
      pub fn finish_pipeline(&self) -> Result<(), Error> {
          let compiled = &self.inner.compiled;
          compiled.finish()?;
-@@ -2789,7 +2824,8 @@ impl ComputePipelineState {
+@@ -2795,7 +2830,8 @@ impl ComputePipelineState {
      /// records nothing (a grid with no threads, a kernel that writes no memory), and it reports
      /// no other error than a kernel's past the stage bound: every other is the dispatch's own.
      /// What the dispatch checks of the encoder's bindings is not checked here. A make that failed
@@ -151,7 +151,7 @@ index 6714112110fda6beb4639ccf56f4b573e3890133..fb26c628204e91b4c1159c0afeb1697c
      ///
      /// Counted as [`Metrics::made_ahead_variants`](crate::Metrics::made_ahead_variants).
      ///
-@@ -3507,7 +3543,8 @@ impl Kernel {
+@@ -3513,7 +3549,8 @@ impl Kernel {
      /// it, a first-use wait at `site` ([`Compiled::first_use`]), so what is recorded never
      /// depends on when a compile finishes. Where another thread is making it, the call waits for
      /// that make, also a first-use wait counted in that make's [`VariantMake::waits`], and makes
@@ -161,7 +161,7 @@ index 6714112110fda6beb4639ccf56f4b573e3890133..fb26c628204e91b4c1159c0afeb1697c
      /// found with no lock and no hold; one past them `hold` takes for the dispatch's command
      /// buffer, under the kernel's lock. With it the variant's words twin, made in the same make.
      pub(crate) fn pipeline(
-@@ -3534,6 +3571,9 @@ impl Kernel {
+@@ -3540,6 +3577,9 @@ impl Kernel {
                  }
                  return Ok(pipeline);
              }
@@ -171,7 +171,7 @@ index 6714112110fda6beb4639ccf56f4b573e3890133..fb26c628204e91b4c1159c0afeb1697c
              let Some(at) = more.pending(key) else {
                  break;
              };
-@@ -3568,7 +3608,7 @@ impl Kernel {
+@@ -3574,7 +3614,7 @@ impl Kernel {
  
      /// A make of `variant` ahead of its dispatches, started by `start`: none where it is made or a
      /// thread is making it; else made on the calling thread, and its nanoseconds where it was
@@ -180,7 +180,7 @@ index 6714112110fda6beb4639ccf56f4b573e3890133..fb26c628204e91b4c1159c0afeb1697c
      pub(crate) fn make_ahead(
          &self,
          core: &Core,
-@@ -3584,6 +3624,9 @@ impl Kernel {
+@@ -3590,6 +3630,9 @@ impl Kernel {
          if variants.made(&more, key).is_some() || more.pending(key).is_some() {
              return Ok(None);
          }
@@ -190,7 +190,7 @@ index 6714112110fda6beb4639ccf56f4b573e3890133..fb26c628204e91b4c1159c0afeb1697c
          let began = host_time();
          self.make_pending(core, more, variant, start, None, &mut |_: &Arc<Listed>| {})?;
          Ok(Some(host_time().saturating_sub(began)))
-@@ -3592,7 +3635,9 @@ impl Kernel {
+@@ -3598,7 +3641,9 @@ impl Kernel {
      /// Makes `variant`, which `more`, the lock held, shows neither made nor pending, started by
      /// `start`: entered as pending, with the first-use wait that began at `wait` where a dispatch
      /// makes it, made with the lock released, kept, held by `hold` where it is listed, and kept in
@@ -201,7 +201,7 @@ index 6714112110fda6beb4639ccf56f4b573e3890133..fb26c628204e91b4c1159c0afeb1697c
      fn make_pending(
          &self,
          core: &Core,
-@@ -3615,6 +3660,7 @@ impl Kernel {
+@@ -3621,6 +3666,7 @@ impl Kernel {
              start,
              began: host_time(),
              made: None,
@@ -209,7 +209,7 @@ index 6714112110fda6beb4639ccf56f4b573e3890133..fb26c628204e91b4c1159c0afeb1697c
              hold,
          };
          let (size, lengths, tiles) = variant.key();
-@@ -3623,13 +3669,26 @@ impl Kernel {
+@@ -3629,13 +3675,26 @@ impl Kernel {
              lengths: *lengths,
              tiles,
          };
@@ -238,7 +238,7 @@ index 6714112110fda6beb4639ccf56f4b573e3890133..fb26c628204e91b4c1159c0afeb1697c
                      Ok(words) => {
                          core.counters
                              .word_pipeline(host_time().saturating_sub(began));
-@@ -3643,9 +3702,7 @@ impl Kernel {
+@@ -3649,9 +3708,7 @@ impl Kernel {
              }
              None => vk::Pipeline::null(),
          };
@@ -249,7 +249,7 @@ index 6714112110fda6beb4639ccf56f4b573e3890133..fb26c628204e91b4c1159c0afeb1697c
      }
  
      /// Whether a dispatch runs the words twin, and why, `held` answering whether a texture slot holds a
-@@ -3720,6 +3777,14 @@ impl Kernel {
+@@ -3726,6 +3783,14 @@ impl Kernel {
  
      /// The `VkPipeline` of `variant`, its words twin's where `words`.
      fn make(&self, core: &Core, variant: &Variant, words: bool) -> Result<vk::Pipeline, Error> {
@@ -265,10 +265,10 @@ index 6714112110fda6beb4639ccf56f4b573e3890133..fb26c628204e91b4c1159c0afeb1697c
          let stage = self.create(&ids, &data);
          let words = stage.specialize(self.code.words())?;
 diff --git a/crates/metal2vulkan-runtime/src/render.rs b/crates/metal2vulkan-runtime/src/render.rs
-index 2755daa7224e2b17183a01ff06dc3094e5fa8c95..f7f2710e88da4f03e73324c3954769e6151ec87a 100644
+index 310dfff12d194ee20dc9c0580a989c56ee83794a..369210c4083da6a74a5306bd4f0e90f70f23aea4 100644
 --- a/crates/metal2vulkan-runtime/src/render.rs
 +++ b/crates/metal2vulkan-runtime/src/render.rs
-@@ -1308,10 +1308,11 @@ impl Drop for Making<'_> {
+@@ -1311,10 +1311,11 @@ impl Drop for Making<'_> {
      }
  }
  

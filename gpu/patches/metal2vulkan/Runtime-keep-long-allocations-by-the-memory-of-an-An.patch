@@ -16,19 +16,19 @@ Other hosts keep the rule they had.
 Upstream-Status: Pending
 Signed-off-by: 25k2rrgy62-oss <309097143+25k2rrgy62-oss@users.noreply.github.com>
 ---
- crates/metal2vulkan-runtime/src/memory.rs     | 85 ++++++++++++++++++-
- .../metal2vulkan-runtime/src/tests/memory.rs  | 19 +++++
- 2 files changed, 100 insertions(+), 4 deletions(-)
+ crates/metal2vulkan-runtime/src/memory.rs     | 86 ++++++++++++++++++-
+ .../metal2vulkan-runtime/src/tests/memory.rs  | 19 ++++
+ 2 files changed, 101 insertions(+), 4 deletions(-)
 
 diff --git a/crates/metal2vulkan-runtime/src/memory.rs b/crates/metal2vulkan-runtime/src/memory.rs
-index c472fae4a04dfebfb95ff83e0284c44b1206930e..e2fd94af80a0899740d74fb58c9e5c97fea09dcc 100644
+index 257913d9d9bb7945b64b54f46d8217dd5e48b85c..b569fb25db62cbe7cd6b6931192771c0e6880ae2 100644
 --- a/crates/metal2vulkan-runtime/src/memory.rs
 +++ b/crates/metal2vulkan-runtime/src/memory.rs
-@@ -112,6 +112,74 @@ pub(crate) const QUIET_NANOS: u64 = 1_000_000_000;
+@@ -126,6 +126,75 @@ pub(crate) const QUIET_NANOS: u64 = 10_000_000_000;
  /// sixteen units.
  pub(crate) const IDLE_LONG_BYTES: u64 = 256 << 20;
  
-+/// What the device keeps of its idle long allocations, those longer than [`ALLOCATION_LEN`]
++/// What the device keeps of its idle long allocations, those longer than their class's unit
 +/// ([`LongKeep::of`]).
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 +pub(crate) struct LongKeep {
@@ -47,11 +47,12 @@ index c472fae4a04dfebfb95ff83e0284c44b1206930e..e2fd94af80a0899740d74fb58c9e5c97
 +
 +    /// The rule of an Android phone with `ram` bytes of memory.
 +    ///
-+    /// There a long allocation is a target the size of the screen, which each app that opens takes
-+    /// several of, on the thread that carries out the guest's messages. The driver's
++    /// There a long allocation is a target larger than the screen, past what a unit holds, which
++    /// an app that opens takes on the thread that carries out the guest's messages. The driver's
 +    /// `vkAllocateMemory` gets and clears its pages, which held that thread 60 to 90 ms at a time
-+    /// on a Mali-G615 (driver r44p1): in 278 s of opening apps 190 allocations were freed over the
-+    /// 256 MiB bound and 105 were made again within a second of a free of their length. So a class
++    /// on a Mali-G615 (driver r44p1): with units of 16 MiB, in 278 s of opening apps 190
++    /// allocations were freed over the 256 MiB bound and 105 were made again within a second of a
++    /// free of their length. So a class
 +    /// keeps a sixteenth of the memory, from [`IDLE_LONG_BYTES`] to 1 GiB, and each for 5 s more,
 +    /// which spans the way from one app to the next. A quiet device ([`QUIET_NANOS`]) and a call
 +    /// short of memory free them as before.
@@ -99,7 +100,7 @@ index c472fae4a04dfebfb95ff83e0284c44b1206930e..e2fd94af80a0899740d74fb58c9e5c97
  /// How soon the block-maker thread reads again a sparse bind that an imported block given back
  /// waits for ([`bound`]), or the submission that settles an import of host memory given back
  /// ([`crate::settle`]): either completes with no retirement round to wake the thread where no
-@@ -1557,6 +1625,8 @@ struct State {
+@@ -1601,6 +1670,8 @@ struct State {
      /// ([`push`](Self::push), [`fit`](Self::fit), [`take_out`](Self::take_out),
      /// [`Pool::give_back`]).
      shares: [Share; 2],
@@ -108,7 +109,7 @@ index c472fae4a04dfebfb95ff83e0284c44b1206930e..e2fd94af80a0899740d74fb58c9e5c97
      /// Per class, the idle allocations' bytes the class's gauge shows.
      idle_bytes: [u64; 2],
      /// Of [`held`](Self::held) and [`owned`](Self::owned), in that order, the entries waiting
-@@ -1767,6 +1837,7 @@ impl Pool {
+@@ -1816,6 +1887,7 @@ impl Pool {
                  mapped: HashSet::new(),
                  unmapped: false,
                  shares: [Share::default(); 2],
@@ -116,7 +117,7 @@ index c472fae4a04dfebfb95ff83e0284c44b1206930e..e2fd94af80a0899740d74fb58c9e5c97
                  idle_bytes: [0, 0],
                  behind: [0, 0],
                  unit_take_bytes: 0,
-@@ -2891,7 +2962,7 @@ impl Pool {
+@@ -2965,7 +3037,7 @@ impl Pool {
      /// The idle rule for `class` in `pass`: its next allocation to free is a retiring one, a
      /// spilled one that emptied, so the next allocation tries device-local memory again; else,
      /// while the device is in use, the oldest idle long allocation but the newest where the
@@ -125,10 +126,10 @@ index c472fae4a04dfebfb95ff83e0284c44b1206930e..e2fd94af80a0899740d74fb58c9e5c97
      /// whatever its age; else the oldest idle one it weighs ([`State::aging`]), once it is due
      /// ([`idle_due`]), whatever its age for a call short of memory, and with the class's reserve
      /// weighed too once the device is quiet and the class holds no block.
-@@ -3558,7 +3629,13 @@ impl State {
-         let reserve = (own.or_else(|| units.next_back())).filter(|_| pass != Pass::Quiet || in_use);
+@@ -3692,7 +3764,13 @@ impl State {
+         }
          let oldest = idle
-             .filter(|allocation| reserve.is_none_or(|reserve| reserve.memory != allocation.memory))
+             .filter(|allocation| !reserved[..reserved_count].contains(&allocation.memory))
 -            .map(|allocation| (allocation.idle_since, allocation.memory))
 +            .map(|allocation| {
 +                let mut since = allocation.idle_since;
@@ -138,9 +139,9 @@ index c472fae4a04dfebfb95ff83e0284c44b1206930e..e2fd94af80a0899740d74fb58c9e5c97
 +                (since, allocation.memory)
 +            })
              .min_by_key(|&(since, _)| (since.at, since.events));
-         (oldest, reserve.map_or(0, |reserve| reserve.len))
+         (oldest, reserved_bytes)
      }
-@@ -3572,13 +3649,13 @@ impl State {
+@@ -3706,13 +3784,13 @@ impl State {
      }
  
      /// Where the idle long allocations of `class`, each longer than [`ALLOCATION_LEN`], hold more

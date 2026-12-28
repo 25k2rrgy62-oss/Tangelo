@@ -21,8 +21,7 @@ Signed-off-by: 25k2rrgy62-oss <309097143+25k2rrgy62-oss@users.noreply.github.com
 ---
  .../metal2vulkan-runtime/src/driver_bugs.rs   | 13 ++++++++++++
  .../src/tests/driver_bugs.rs                  | 20 +++++++++++++++++++
- crates/metal2vulkan/src/cache/mod.rs          |  2 +-
- 3 files changed, 34 insertions(+), 1 deletion(-)
+ 2 files changed, 33 insertions(+)
 
 diff --git a/crates/metal2vulkan-runtime/src/driver_bugs.rs b/crates/metal2vulkan-runtime/src/driver_bugs.rs
 index 20fe17a140f65e0a558e73d778a66ca1b221d03f..3331913ac1f6811a47cafb176777cbf88f6005cd 100644
@@ -86,16 +85,3 @@ index 3f8c1f4608a85c5c76f6bdf84eede03b9bab0139..953b0654acf89c27cd05b14d6504169a
  /// `applying` reads `vulkan12.driver_info` as NUL-terminated bytes without requiring valid UTF-8,
  /// keeps the Mali r49p1 rows active when `driver_info` is empty, lacks a NUL terminator, or names
  /// any other build (including other `v1.r49p1-03bet0.*` suffixes and prefix/substring variants),
-diff --git a/crates/metal2vulkan/src/cache/mod.rs b/crates/metal2vulkan/src/cache/mod.rs
-index ea157c169faf6c3ea61ee4613ac9788d04843482..0043d530c4c9cce444d78f2e888492f77833940a 100644
---- a/crates/metal2vulkan/src/cache/mod.rs
-+++ b/crates/metal2vulkan/src/cache/mod.rs
-@@ -93,7 +93,7 @@ pub const ARTIFACT_FORMAT_VERSION: u32 = 648;
- /// changes no behaviour, and then updates that hash alone with the commit saying why, or changes
- /// behaviour and also bumps this version. The commit that bumps it says what changed; this comment
- /// keeps no history.
--pub const RUNTIME_VERSION: u32 = 2717;
-+pub const RUNTIME_VERSION: u32 = 2718;
- 
- /// Writes a digest as lowercase hex.
- pub(crate) fn write_hex(f: &mut fmt::Formatter<'_>, name: &str, hash: &Hash256) -> fmt::Result {

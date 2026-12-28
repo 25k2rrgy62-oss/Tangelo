@@ -120,7 +120,6 @@ def main():
     # What the app calls itself to GitHub, and in the logs.
     change(out / f"{JAVA}UpdateCheck.java", 2, '(?<="User-Agent", ")iDroid(?=/")', name)
     change(settings, 1, r'(?<=s\.append\("- )iDroid(?=: "\))', name)
-    change(settings, 1, r'(?<=String agent = ")iDroid(?=/")', name)
     change(out / f"{JAVA}UpdateCheck.java", 1, r'(?<=new Release\(version, ")iDroid(?= ")', name)
     change(out / f"{JAVA}ExitReport.java", 1, r'(?<=return ")iDroid(?= ")', name)
     change(out / f"{JAVA}FirmwareDownload.java", 1, "(?<=lacks members )iDroid(?= needs)", name)

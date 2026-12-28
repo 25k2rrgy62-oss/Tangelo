@@ -133,7 +133,7 @@ index 682f83937d35d79b080d8051fb59092a062d16fd..9c12b1280c65c77cde44cbb4eac59461
      /// decode. A file that holds the translator's refusal, or its answer that the kernel observes
      /// its partition, is no lowering, and stays.
 diff --git a/crates/metal2vulkan-runtime/src/render.rs b/crates/metal2vulkan-runtime/src/render.rs
-index 33299263bba6b5f87f8f8355cc2f27bb2bf59295..8222d71133193bda8cf17bad33acdb3954191181 100644
+index bc33bb97a7f10c9b12c0f99f6c5db9e1f04c1d70..fc4549360c7f667ad3b189a7ab98527f732262db 100644
 --- a/crates/metal2vulkan-runtime/src/render.rs
 +++ b/crates/metal2vulkan-runtime/src/render.rs
 @@ -828,6 +828,9 @@ pub(crate) struct RenderCompiled {
@@ -146,7 +146,7 @@ index 33299263bba6b5f87f8f8355cc2f27bb2bf59295..8222d71133193bda8cf17bad33acdb39
  }
  
  /// What a render content is made for beside its descriptor ([`RenderCompiled`]'s `content`): the
-@@ -3410,6 +3413,7 @@ impl RenderCompiled {
+@@ -3409,6 +3412,7 @@ impl RenderCompiled {
              id: CONTENT_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
              content: content.made_for,
              twins: Default::default(),
@@ -154,7 +154,7 @@ index 33299263bba6b5f87f8f8355cc2f27bb2bf59295..8222d71133193bda8cf17bad33acdb39
              #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
              meeting: Meeting::default(),
              #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
-@@ -3460,6 +3464,24 @@ impl RenderCompiled {
+@@ -3459,6 +3463,24 @@ impl RenderCompiled {
                  }
              }
          }
@@ -179,7 +179,7 @@ index 33299263bba6b5f87f8f8355cc2f27bb2bf59295..8222d71133193bda8cf17bad33acdb39
          match failed {
              Some(error) => {
                  self.core.counters.finish_failed();
-@@ -3703,9 +3725,26 @@ impl RenderCompiled {
+@@ -3702,9 +3724,26 @@ impl RenderCompiled {
              (T::POINT_LIST, true) => FirstUse::Points,
              _ => FirstUse::Raster,
          };
