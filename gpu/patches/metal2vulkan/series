@@ -104,3 +104,4 @@ Runtime-skip-eager-home-move-clear-for-pooled-Memory.patch
 Runtime-cache-permanent-compute-pipeline-creation-fa.patch
 Runtime-disable-tile-image-reads-on-Mali-r44.patch
 Runtime-keep-long-allocations-by-the-memory-of-an-An.patch
+Runtime-save-what-a-session-adds-to-a-large-pipeline.patch

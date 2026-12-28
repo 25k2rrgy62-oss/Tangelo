@@ -1,0 +1,171 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: 25k2rrgy62-oss <309097143+25k2rrgy62-oss@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 07:05:06 +0000
+Subject: [PATCH] Runtime: save what a session adds to a large pipeline cache
+
+A cache seeded from its blob is written where it grew by a quarter, or once
+by an eighth after ten idle seconds. A large cache grows by less than that
+in a session, so where the host is only ever killed (an Android app's) the
+blob stays as it is for good and each session compiles the same pipelines
+again. On a Poco X6 Pro the blob is 13,398 KiB at the start of every run,
+across three builds: each adds 0.6 to 0.8 MiB, 118 to 154 pipelines that
+take the driver 7 to 12 s in all, and a first draw waits for one for up to
+667 ms; the next start has none of them.
+
+Write a seeded cache also where it grew by 256 KiB, and by 16 KiB after the
+idle interval, each at least 30 s after the last write. The blob's size no
+longer bounds what can be lost. A cache nothing new goes into is not
+written, and a cold one as before.
+
+Upstream-Status: Pending
+Signed-off-by: 25k2rrgy62-oss <309097143+25k2rrgy62-oss@users.noreply.github.com>
+---
+ crates/metal2vulkan-runtime/src/cache.rs | 85 ++++++++++++++++++++++--
+ 1 file changed, 78 insertions(+), 7 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/src/cache.rs b/crates/metal2vulkan-runtime/src/cache.rs
+index cdd368e38e3eca3e4f1648d4195972b7aca6f959..56d6865d28af1017c127502774077ab5b6fc3601 100644
+--- a/crates/metal2vulkan-runtime/src/cache.rs
++++ b/crates/metal2vulkan-runtime/src/cache.rs
+@@ -29,7 +29,10 @@
+ //! deferred until the interval elapses). Once per cache instance, smaller growth of at least an
+ //! eighth can be saved after a long idle interval ([`IDLE_NANOS`]). This preserves progress on a
+ //! warm cache (or small additions after the initial write) if Android kills the process without a
+-//! quiesce. The reaper's end, at a quiesce or at the device's teardown, writes it once more where
++//! quiesce. A seeded cache is also written, however large it is, where it grew by
++//! [`SEEDED_WRITE_DELTA`], and by [`IDLE_WRITE_DELTA`] after that idle interval, each at least
++//! [`DELTA_WRITE_INTERVAL_NANOS`] after the last write: by shares of its size alone, a large cache
++//! would lose what each session adds, and every session would compile it again. The reaper's end, at a quiesce or at the device's teardown, writes it once more where
+ //! the size changed at all, so a process that ends after a quiesce, with no drop, keeps what it
+ //! made: where a creation still runs, it waits for it until the quiesce's deadline, past which it
+ //! is skipped and counted (`Metrics::pipeline_cache_writes_skipped`). The device's drop writes it
+@@ -37,7 +40,8 @@
+ //! three times the last size on a cold-started cache (each at most two thirds of the next) and at
+ //! most five times the last size on a seeded cache (each at most four fifths of the next). The
+ //! idle and final writes add at most one cache each, for at most five times the final size on a
+-//! cold-started cache and at most seven times on a seeded cache. A crash between writes loses the
++//! cold-started cache and at most seven times on a seeded cache, and a seeded cache's writes by
++//! [`SEEDED_WRITE_DELTA`] and [`IDLE_WRITE_DELTA`] one cache each, only while it grows. A crash between writes loses the
+ //! pipelines made since the last. After a look that wrote nothing and scheduled no retry, those
+ //! are less than a quarter of the last write's size (under a fifth of the cache) on a seeded
+ //! cache, or below half the last write's size or [`MIN_WRITE_DELTA`] on a cold-started cache; a
+@@ -229,6 +233,15 @@ const MIN_WRITE_DELTA: u64 = 256 * 1024;
+ /// Minimum spacing between ordinary (non-idle) pipeline cache writes: 5 s, in nanoseconds of
+ /// [`host_time`].
+ const MIN_WRITE_INTERVAL_NANOS: u64 = 5_000_000_000;
++/// Growth of a seeded cache that is written once creation is quiet however large the cache is:
++/// 256 KiB. A quarter of a large cache is more than a session adds: a phone whose blob is 13.4 MB
++/// adds 0.6 to 0.8 MB in one, and lost it at each kill, for good.
++const SEEDED_WRITE_DELTA: u64 = 256 * 1024;
++/// Growth the idle look writes however large the cache is: 16 KiB, a few pipelines.
++const IDLE_WRITE_DELTA: u64 = 16 * 1024;
++/// Minimum spacing between the writes [`SEEDED_WRITE_DELTA`] and [`IDLE_WRITE_DELTA`] ask for, each
++/// of the whole blob: 30 s, in nanoseconds of [`host_time`].
++const DELTA_WRITE_INTERVAL_NANOS: u64 = 30_000_000_000;
+ /// Coalesce the smaller additions from opening several screens. Only the reaper waits.
+ const IDLE_NANOS: u64 = 10_000_000_000;
+ /// The age past which a blob's or a stage entry's temporary file ([`write_whole`]) is a write's
+@@ -2818,14 +2831,27 @@ impl Caches {
+             }
+             return true;
+         }
+-        if pipelines.idle_used || delta < written / 8 {
+-            return false;
++        let checkpoint = !pipelines.idle_used && delta >= written / 8;
++        let seeded = pipelines.persistence == Persistence::Seeded;
++        if !checkpoint {
++            if !seeded || delta < IDLE_WRITE_DELTA {
++                return false;
++            }
++            let due = (pipelines.last_write_at)
++                .map_or(0, |last| last.saturating_add(DELTA_WRITE_INTERVAL_NANOS));
++            if now < due {
++                self.retry_at.store(due, Relaxed);
++                return false;
++            }
++            if delta >= SEEDED_WRITE_DELTA {
++                return true;
++            }
+         }
+         if !idle {
+             self.idle_pending.store(true, Relaxed);
+             return false;
+         }
+-        pipelines.idle_used = true;
++        pipelines.idle_used |= checkpoint;
+         true
+     }
+ 
+@@ -3030,11 +3056,18 @@ fn seeded_cache_persists_two_growth_bursts_across_idle_checkpoint() {
+     lock(&c.pipelines).record_write(burst1_size, idle_write_at);
+     assert_eq!(lock(&c.pipelines).persistence, Persistence::Seeded);
+ 
+-    // With the one-shot idle checkpoint spent, sub-25% growth does not write or re-arm idle.
++    // With the one-shot idle checkpoint spent, sub-25% growth waits for the writes by a fixed
++    // growth, 30 s after the last one.
+     let quarter_mark = burst1_size + burst1_size / 4;
+     let past_interval = idle_write_at + MIN_WRITE_INTERVAL_NANOS;
+     assert!(!c.should_write(quarter_mark - 1, burst1_size, false, past_interval));
+-    assert_eq!(c.look_in(past_interval), None);
++    assert_eq!(
++        c.look_in(past_interval),
++        Some(Duration::from_nanos(
++            DELTA_WRITE_INTERVAL_NANOS - MIN_WRITE_INTERVAL_NANOS
++        ))
++    );
++    c.retry_at.store(0, Relaxed);
+ 
+     // Burst 2: 4.5 MiB -> 6 MiB (+33.3%, below cold's 50% threshold) still qualifies under a
+     // seeded cache's 25% threshold, waiting only for MIN_WRITE_INTERVAL_NANOS without a quiesce.
+@@ -3057,6 +3090,7 @@ fn seeded_cache_persists_two_growth_bursts_across_idle_checkpoint() {
+     let burst3_at = past_interval + MIN_WRITE_INTERVAL_NANOS;
+     let burst3_size = 7 * mib + mib / 2;
+     assert!(!c.should_write(burst3_size - 1, burst2_size, false, burst3_at));
++    c.retry_at.store(0, Relaxed);
+     assert!(c.should_write(burst3_size, burst2_size, false, burst3_at));
+ 
+     // Non-multiple-of-4 sizes use exact ceiling division: 4,194,305 requires 5,242,882 (>= 1.25x).
+@@ -3073,6 +3107,43 @@ fn seeded_cache_persists_two_growth_bursts_across_idle_checkpoint() {
+     assert!(!pipelines.idle_used);
+ }
+ 
++/// What a session adds to a large blob, a twentieth of it, is written: a host that is only ever
++/// killed keeps it.
++#[test]
++fn a_large_seeded_cache_keeps_what_a_session_adds() {
++    let c = Caches::new(None, 1 << 30, &Counters::new());
++    let seed = 13_398 * 1024;
++    lock(&c.pipelines).install_seeded(vk::PipelineCache::null(), seed);
++    let second = 1_000_000_000;
++
++    // A few pipelines: after the idle interval, not at once.
++    assert!(!c.should_write(seed + IDLE_WRITE_DELTA - 1, seed, false, second));
++    assert_eq!(c.look_in(second), None);
++    let few = seed + IDLE_WRITE_DELTA;
++    c.created.store(second, Relaxed);
++    assert!(!c.should_write(few, seed, false, second));
++    assert_eq!(c.look_in(second), Some(Duration::from_nanos(IDLE_NANOS)));
++    c.idle_pending.store(false, Relaxed);
++    let first_write = second + IDLE_NANOS;
++    assert!(c.should_write(few, seed, true, first_write));
++    lock(&c.pipelines).record_write(few, first_write);
++
++    // An app's: once creation is quiet, 30 s after the last write.
++    let app = few + SEEDED_WRITE_DELTA;
++    assert!(!c.should_write(app, few, false, first_write + second));
++    let due = first_write + DELTA_WRITE_INTERVAL_NANOS;
++    assert_eq!(c.retry_at.swap(0, Relaxed), due);
++    assert!(c.should_write(app, few, false, due));
++    lock(&c.pipelines).record_write(app, due);
++
++    // The idle write is not one-shot: the next few are kept too, and nothing new writes nothing.
++    let later = due + DELTA_WRITE_INTERVAL_NANOS;
++    assert!(!c.should_write(app + IDLE_WRITE_DELTA, app, false, later));
++    assert!(c.idle_pending.swap(false, Relaxed));
++    assert!(c.should_write(app + IDLE_WRITE_DELTA, app, true, later));
++    assert!(!c.should_write(app, app, true, later));
++}
++
+ #[test]
+ fn cold_boot_initial_write_throttling_and_replacement_reset() {
+     let c = Caches::new(None, 1000, &Counters::new());
