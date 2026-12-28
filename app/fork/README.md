@@ -29,3 +29,8 @@ offer where beta builds are turned on. One of another branch, by hand (Actions, 
 a test: its APK is with the run and nothing is released, unless `publish_beta` is ticked, which puts
 it on `tangelo-beta` too, with `beta-notes.md` above its notes where that names its version. Until `version` is out it is a beta of it,
 "2.0.0-beta.9": raise `beta` for each one that is handed out, and set it to 1 with a new `version`.
+
+## Before each version
+
+Look for new commits in iDroid (`git fetch https://github.com/tiann/iDroid.git main`), read them, and
+merge them before a beta or a release is built, without those that are only for other phones.
