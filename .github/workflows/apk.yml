@@ -34,6 +34,11 @@ on:
   pull_request:
     paths-ignore: ['site/**', '**/*.md', '.github/workflows/site.yml', '.github/workflows/issues.yml', '.github/workflows/pr-review.yml', '.github/workflows/docker.yml', '.github/workflows/cache-prune.yml', '.github/ISSUE_TEMPLATE/**', '.github/scripts/**', '.github/prompts/**']
   workflow_dispatch:
+    inputs:
+      publish_beta:
+        description: Offer this build to those who turned on beta builds (tangelo-beta)
+        type: boolean
+        default: false
 
 # A pull request's newer push ends its older run. A run on main or a tag goes to its end: it is
 # the one whose kept builds (the caches below) every pull request reads, and ended early it keeps
@@ -464,11 +469,13 @@ jobs:
   # app/fork/fork.json names a version that is not out yet, with app/fork/release-notes.md. Of a
   # version that is out, a push releases nothing, and a run by hand is the pre-release
   # "tangelo-beta", which the app's check for beta builds reads as iDroid's reads "beta". Another
-  # branch's build, by hand, is a test and is not released.
+  # branch's build, by hand, is a test and is not released, unless the run asks for it
+  # (publish_beta): then it is that pre-release, and never a release.
   tangelo:
     if: >-
-      !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/main'
-      && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+      !cancelled() && needs.build.result == 'success'
+      && ((github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push'))
+      || (github.event_name == 'workflow_dispatch' && inputs.publish_beta))
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -491,6 +498,12 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "$VERSION" ]
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]] ||
+              { echo "::error::$VERSION is no beta: only main makes a release"; exit 1; }
+            [ "$SIGNED" = true ] ||
+              { echo "::error::a beta needs the project's key (secret ANDROID_KEYSTORE)"; exit 1; }
+          fi
           if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             if gh release view "$VERSION" >/dev/null 2>&1; then
               echo "$VERSION is released already"; exit 0
@@ -515,6 +528,8 @@ jobs:
           mv out/*.apk beta/Tangelo-beta.apk
           (cd beta && sha256sum Tangelo-beta.apk | tee Tangelo-beta.apk.sha256)
           {
+            # What is new, where it is written for this one: the app shows it above its button.
+            if grep -qF "$VERSION" app/fork/beta-notes.md 2>/dev/null; then cat app/fork/beta-notes.md; echo; fi
             echo "Tangelo, an unofficial fork of [iDroid](https://github.com/tiann/iDroid) for the Poco X6 Pro, built from ${GITHUB_SHA:0:7}. Published without being tested on a phone."
             echo
             echo "It installs beside iDroid as an app of its own, with an iOS of its own: have about 50 GB free, and shut iDroid down before starting it."
